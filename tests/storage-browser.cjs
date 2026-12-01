@@ -1,0 +1,526 @@
+'use strict';
+
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+
+const origin = 'https://hybrid.test';
+const root = path.resolve(__dirname, '..');
+const mime = {
+  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png'
+};
+
+async function setup(context) {
+  await context.route(origin + '/**', async route => {
+    const pathname = decodeURIComponent(new URL(route.request().url()).pathname);
+    if (pathname === '/fixture-blank') {
+      await route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Storage fixture</title>' });
+      return;
+    }
+    const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
+    if (!file.startsWith(root + path.sep)) {
+      await route.fulfill({ status: 403 });
+      return;
+    }
+    if (!(await fs.stat(file).catch(() => null))?.isFile()) {
+      await route.fulfill({ status: 404 });
+      return;
+    }
+    await route.fulfill({ path: file, contentType: mime[path.extname(file)] || 'application/octet-stream' });
+  });
+}
+
+const read = page => page.evaluate(() => Hybrid.db.read());
+const copies = page => page.evaluate(() => Hybrid.db.readConflicts());
+const nav = (page, view) => page.locator('[data-view=' + view + ']').click();
+const ready = page => page.waitForFunction(() => !document.querySelector('#workout-date').disabled);
+const hiddenError = page => page.locator('#storage-error').waitFor({ state: 'hidden' });
+const waitDraft = (page, note) => page.waitForFunction(async expected =>
+  (await Hybrid.db.read()).draft?.note === expected, note);
+
+async function expectStorageError(page, message) {
+  const notice = page.locator('#storage-error');
+  await notice.waitFor({ state: 'visible' });
+  assert.match(await notice.textContent(), message);
+}
+
+async function openApp(page) {
+  await page.goto(origin);
+  await ready(page);
+}
+
+async function noteField(page) {
+  const details = page.locator('.session-note');
+  if (!(await details.evaluate(node => node.open))) await details.locator('summary').click();
+  return page.locator('#workout-note');
+}
+
+async function downloadJSON(page, button) {
+  const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+async function preview(page, backup) {
+  await page.locator('#import-file').setInputFiles({
+    name: 'synthetic.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(backup))
+  });
+  await page.locator('#import-preview').waitFor({ state: 'visible' });
+}
+
+async function importBackup(page, backup) {
+  await preview(page, backup);
+  await page.locator('#confirm-import').click();
+  await page.locator('#import-preview').waitFor({ state: 'hidden' });
+  await ready(page);
+}
+
+async function seedWorkout(page, id) {
+  return page.evaluate(id => {
+    const workout = Hybrid.model.empty();
+    workout.date = '2026-11-01';
+    workout.note = id;
+    workout.sections.find(section => section.id === 'upper').exercises.push({
+      id: id + '-exercise', exerciseId: 'pullup', name: 'Подтягивания', note: '',
+      records: [{ id: id + '-record', reps: 5 }]
+    });
+    return Hybrid.model.validate({ ...workout, id, completedAt: '2026-11-01T12:00:00.000Z' }, true);
+  }, id);
+}
+
+async function versionLifecycle(context) {
+  const old = await context.newPage(), app = await context.newPage();
+  await old.goto(origin + '/fixture-blank');
+  await old.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('hybrid-training:/', 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('history', { keyPath: 'id' });
+      request.result.createObjectStore('settings').put('2026-11-01T13:00:00.000Z', 'backup');
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => { window.oldDb = request.result; resolve(); };
+  }));
+  await app.goto(origin);
+  await expectStorageError(app, /закрой другие вкладки дневника/);
+  assert.equal(await app.locator('#workout-date').isDisabled(), true);
+  assert.equal(await old.evaluate(() => oldDb.version), 1);
+  await old.evaluate(() => oldDb.close());
+  await app.reload();
+  await ready(app);
+  assert.equal((await read(app)).backup, '2026-11-01T13:00:00.000Z');
+  assert.equal(await old.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('hybrid-training:/', 1);
+    request.onerror = () => resolve(request.error.name);
+    request.onsuccess = () => { request.result.close(); reject(new Error('Old version opened')); };
+  })), 'VersionError');
+
+  await (await noteField(app)).fill('До смены версии');
+  await waitDraft(app, 'До смены версии');
+  await old.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('hybrid-training:/', 3);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('The v2 application held the connection open'));
+    request.onsuccess = () => { request.result.close(); resolve(); };
+  }));
+  await expectStorageError(app, /Хранилище обновлено в другой вкладке/);
+  const backup = await downloadJSON(app, app.getByRole('button', { name: 'Скачать мои данные' }));
+  assert.equal(backup.draft.note, 'До смены версии');
+  await app.reload();
+  await expectStorageError(app, /Не удалось открыть данные/);
+  assert.equal(await app.locator('#workout-date').isDisabled(), true);
+}
+
+async function repeatedRecovery(context) {
+  const a = await context.newPage(), b = await context.newPage();
+  await openApp(a);
+  await openApp(b);
+  b.on('dialog', dialog => dialog.accept());
+
+  const field = await noteField(a);
+  await field.evaluate(input => {
+    for (const note of ['Первая правка', 'Вторая правка', 'Третья правка']) {
+      input.value = note;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await waitDraft(a, 'Третья правка');
+  assert.equal((await read(a)).revision, 3);
+
+  for (const [index, remote] of ['Третья правка', 'Новая правка A'].entries()) {
+    if (index) {
+      await (await noteField(a)).fill(remote);
+      await waitDraft(a, remote);
+    }
+    const local = 'Правка B ' + (index + 1);
+    await (await noteField(b)).fill(local);
+    await expectStorageError(b, /Данные изменились в другой вкладке/);
+    await b.getByText('Отдельная копия сохранена в браузере.', { exact: true }).waitFor();
+    assert.equal((await read(a)).draft.note, remote);
+    assert.equal((await downloadJSON(b, b.getByRole('button', { name: 'Скачать мои данные' }))).draft.note, local);
+    await b.getByRole('button', { name: 'Загрузить актуальные данные' }).click();
+    await hiddenError(b);
+    assert.equal(await b.locator('#workout-note').inputValue(), remote);
+  }
+  await b.reload();
+  await ready(b);
+  const saved = await copies(b);
+  assert.equal(saved.length, 2);
+  assert.notEqual(saved[0].id, saved[1].id);
+  assert.deepEqual(saved.map(copy => copy.value.draft.note).sort(), ['Правка B 1', 'Правка B 2']);
+  await nav(b, 'data');
+  const restore = b.locator('#conflict-copies').getByRole('button', { name: 'Восстановить черновик из копии' });
+  assert.equal(await restore.count(), 2);
+  await restore.first().click();
+  await waitDraft(b, saved[0].value.draft.note);
+  await ready(b);
+  assert((await copies(b)).some(copy => copy.value.draft.note === 'Новая правка A'));
+}
+
+async function historyAndJSON(context) {
+  const page = await context.newPage();
+  page.on('dialog', dialog => dialog.accept());
+  await openApp(page);
+  await nav(page, 'data');
+  const v1 = {
+    id: 'json-v1', date: '2026-11-01', completedAt: '2026-11-01T12:00:00.000Z',
+    note: 'Старый экспорт',
+    items: [{ id: 'legacy-row', sectionId: 'strength', exerciseId: 'squat',
+      name: 'Приседания', sets: '1', weight: '80', reps: '5', time: '' }]
+  };
+  const backup = { app: 'hybrid-training', schemaVersion: 1, history: [v1] };
+  await importBackup(page, backup);
+  for (let version = 2; version <= 8; version++) {
+    const workout = await seedWorkout(page, 'json-v' + version);
+    await importBackup(page, { ...backup, schemaVersion: version, history: [workout] });
+  }
+  assert.equal((await read(page)).history.length, 8);
+  assert.equal((await read(page)).history[0].sections.find(s => s.id === 'strength').exercises[0].records[0].weightKg, 80);
+  const sameWorkout = (await read(page)).history.find(w => w.id === 'json-v8');
+  await importBackup(page, { ...backup, schemaVersion: 8, history: [sameWorkout] });
+  assert.equal((await read(page)).history.length, 8);
+  await preview(page, { ...backup, schemaVersion: 8, history: [{ ...sameWorkout, note: 'Чужая правка' }] });
+  assert.match(await page.locator('#import-preview').textContent(), /одинаковым ID отличаются/);
+  assert.equal(await page.locator('#confirm-import').count(), 0);
+  assert.deepEqual((await read(page)).history.find(w => w.id === sameWorkout.id), sameWorkout);
+  await nav(page, 'today');
+  await (await noteField(page)).fill('Черновик отдельно');
+  await waitDraft(page, 'Черновик отдельно');
+
+  await nav(page, 'history');
+  const card = page.locator('.history-card').filter({ hasText: 'Старый экспорт' });
+  await card.locator('summary').click();
+  await card.getByRole('button', { name: 'Редактировать', exact: true }).click();
+  await (await noteField(page)).fill('Правка старой тренировки');
+  await page.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Правка старой тренировки');
+  await page.reload();
+  await ready(page);
+  assert.equal(await page.locator('#workout-note').inputValue(), 'Правка старой тренировки');
+  await nav(page, 'data');
+  const exported = await downloadJSON(page, page.locator('#export'));
+  assert.equal(exported.schemaVersion, 8);
+  assert.equal(exported.draft.note, 'Черновик отдельно');
+  assert.equal(exported.editing.workout.note, 'Правка старой тренировки');
+  assert.equal(exported.history.find(w => w.id === 'json-v1').note, 'Старый экспорт');
+  await nav(page, 'today');
+  await page.locator('#finish').click();
+  await page.locator('#history-view').waitFor({ state: 'visible' });
+  const edited = await read(page);
+  assert.equal(edited.editing, undefined);
+  assert.equal(edited.history.find(w => w.id === 'json-v1').note, 'Правка старой тренировки');
+  assert.equal(edited.draft.note, 'Черновик отдельно');
+
+  await nav(page, 'today');
+  await page.locator('#clear-draft').click();
+  await waitDraft(page, '');
+  assert.deepEqual((await read(page)).history, edited.history);
+
+  // Import the actual download in a second empty profile, then finish a new workout.
+  const restoredContext = await context.browser().newContext({ serviceWorkers: 'block' });
+  try {
+    await setup(restoredContext);
+    const restored = await restoredContext.newPage();
+    const errors = [];
+    restored.on('pageerror', error => errors.push(error.message));
+    restoredContext.setDefaultTimeout(8000);
+    restored.on('dialog', dialog => dialog.accept());
+    await openApp(restored);
+    await nav(restored, 'data');
+    await importBackup(restored, exported);
+    const imported = await read(restored);
+    assert.deepEqual(imported.history, exported.history);
+    assert.equal(imported.draft.note, exported.draft.note);
+    assert.deepEqual(imported.editing, exported.editing);
+    await nav(restored, 'today');
+    await restored.locator('#clear-draft').click();
+    await restored.waitForFunction(async () => !(await Hybrid.db.read()).editing);
+    const workout = await seedWorkout(restored, 'new-session');
+    const { id, completedAt, ...draft } = workout;
+    await nav(restored, 'data');
+    await preview(restored, { ...backup, schemaVersion: 8, history: [], draft });
+    await restored.locator('#import-preview')
+      .getByRole('button', { name: 'Восстановить черновик из копии' }).click();
+    await waitDraft(restored, 'new-session');
+    await ready(restored);
+    await restored.locator('#finish').click();
+    await restored.locator('#history-view').waitFor({ state: 'visible' });
+    const finished = await read(restored);
+    assert.equal(finished.draft, undefined);
+    assert.equal(finished.history.length, exported.history.length + 1);
+    assert(finished.history.some(w => w.note === 'new-session' && w.id !== id));
+    assert.deepEqual(errors, [], 'Uncaught browser errors during round-trip');
+  } finally {
+    await restoredContext.close();
+  }
+}
+
+async function storageFailure(context) {
+  const page = await context.newPage();
+  await openApp(page);
+  const field = await noteField(page);
+  await field.fill('Сохранённая запись');
+  await waitDraft(page, 'Сохранённая запись');
+  const before = await read(page);
+  await page.evaluate(() => {
+    const originalPut = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === 'settings' && (key === '__revision' || String(key).startsWith('__conflict:'))) {
+        throw new DOMException('Synthetic storage quota failure', 'QuotaExceededError');
+      }
+      return originalPut.apply(this, arguments);
+    };
+  });
+  await field.fill('Изменение после отказа');
+  await expectStorageError(page, /Ошибка хранения/);
+  assert.deepEqual(await read(page), before);
+  assert.deepEqual(await copies(page), []);
+  const backup = await downloadJSON(page, page.getByRole('button', { name: 'Скачать мои данные' }));
+  assert.equal(backup.draft.note, 'Изменение после отказа');
+  await page.reload();
+  await ready(page);
+  assert.deepEqual(await read(page), before);
+  await nav(page, 'data');
+  await preview(page, backup);
+  page.on('dialog', dialog => dialog.accept());
+  await page.locator('#import-preview').getByRole('button', { name: 'Восстановить черновик из копии' }).click();
+  await waitDraft(page, backup.draft.note);
+  assert((await copies(page)).some(copy => copy.value.draft.note === before.draft.note));
+}
+
+async function staleHistoryAndImport(context) {
+  const a = await context.newPage(), b = await context.newPage();
+  await openApp(a);
+  b.on('dialog', dialog => dialog.accept());
+  const original = await seedWorkout(a, 'existing');
+  await a.evaluate(workout => Hybrid.db.import([workout]), original);
+  await openApp(b);
+  await nav(b, 'history');
+  await b.locator('.history-card summary').click();
+  await b.getByRole('button', { name: 'Редактировать', exact: true }).click();
+  await (await noteField(b)).fill('Правка истории B');
+  await b.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Правка истории B');
+  const winner = { ...original, note: 'Правка истории A' };
+  await a.evaluate(async workout => {
+    const { revision } = await Hybrid.db.read();
+    Hybrid.db.adoptRevision(revision);
+    await Hybrid.db.updateWorkout(workout);
+  }, winner);
+  await b.locator('#finish').click();
+  await expectStorageError(b, /Данные изменились в другой вкладке/);
+  await b.getByText('Отдельная копия сохранена в браузере.', { exact: true }).waitFor();
+  assert.deepEqual((await read(a)).history, [winner]);
+  await b.getByRole('button', { name: 'Загрузить актуальные данные' }).click();
+  await hiddenError(b);
+  await nav(b, 'data');
+  await b.locator('#conflict-copies')
+    .getByRole('button', { name: 'Восстановить правку истории как черновик' }).click();
+  await waitDraft(b, 'Правка истории B');
+  await ready(b);
+  assert.deepEqual((await read(a)).history, [winner]);
+
+  await nav(b, 'data');
+  const incoming = await seedWorkout(a, 'incoming');
+  await preview(b, { app: 'hybrid-training', schemaVersion: 8, history: [incoming] });
+  await a.evaluate(async () => {
+    const { revision, draft } = await Hybrid.db.read();
+    Hybrid.db.adoptRevision(revision);
+    await Hybrid.db.draft({ ...draft, note: 'Свежий черновик A' });
+  });
+  const latest = await read(a);
+  await b.locator('#confirm-import').click();
+  await expectStorageError(b, /Данные изменились в другой вкладке/);
+  assert.deepEqual(await read(a), latest);
+  assert.equal((await downloadJSON(b, b.getByRole('button', { name: 'Скачать мои данные' }))).draft.note,
+    'Правка истории B');
+  await b.getByRole('button', { name: 'Загрузить актуальные данные' }).click();
+  await hiddenError(b);
+  assert.equal(await b.locator('#import-preview').isHidden(), true);
+  assert.equal(await b.locator('#confirm-import').count(), 0);
+}
+
+async function pendingSavesAndCancel(context) {
+  const page = await context.newPage();
+  await openApp(page);
+  const field = await noteField(page);
+  await page.evaluate(() => {
+    const saveDraft = Hybrid.db.draft;
+    Hybrid.db.draft = async draft => {
+      if (draft.note === 'Последняя правка') {
+        await new Promise(resolve => { window.releaseDraftWrite = resolve; });
+      }
+      return saveDraft(draft);
+    };
+  });
+  await field.evaluate(input => {
+    for (const note of ['Первая правка', 'Последняя правка']) {
+      input.value = note;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await page.waitForFunction(() => !!window.releaseDraftWrite);
+  assert.equal((await read(page)).draft.note, 'Первая правка');
+  assert.equal(await page.locator('#save-state').textContent(), 'Сохраняю…');
+  await page.evaluate(() => window.releaseDraftWrite());
+  await waitDraft(page, 'Последняя правка');
+  await page.getByText('Черновик сохранён', { exact: true }).waitFor();
+
+  const workout = await seedWorkout(page, 'cancel-edit');
+  await page.evaluate(value => Hybrid.db.import([value]), workout);
+  await page.reload();
+  await ready(page);
+  await nav(page, 'history');
+  await page.locator('.history-card summary').click();
+  await page.getByRole('button', { name: 'Редактировать', exact: true }).click();
+  await (await noteField(page)).fill('Отменяемая правка');
+  await page.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Отменяемая правка');
+  await page.evaluate(() => {
+    const saveEditing = Hybrid.db.editing;
+    Hybrid.db.editing = async value => {
+      if (value === null) await new Promise(resolve => { window.releaseCancel = resolve; });
+      return saveEditing(value);
+    };
+  });
+  await page.locator('#clear-draft').click();
+  await page.waitForFunction(() => !!window.releaseCancel);
+  assert.equal(await page.locator('#workout-note').isDisabled(), true);
+  assert.equal(await page.locator('#finish').isDisabled(), true);
+  await page.evaluate(() => window.releaseCancel());
+  await page.getByText('Изменения в истории отменены.', { exact: true }).waitFor();
+  await ready(page);
+  assert.equal(await page.locator('#workout-note').inputValue(), 'Последняя правка');
+  const saved = await read(page);
+  assert.equal(saved.editing, undefined);
+  assert.deepEqual(saved.history, [workout]);
+}
+
+async function staleExport(context) {
+  const a = await context.newPage(), b = await context.newPage();
+  await openApp(a);
+  const workout = await seedWorkout(a, 'export-edit');
+  await a.evaluate(value => Hybrid.db.import([value]), workout);
+  await openApp(b);
+  await (await noteField(b)).fill('Старый черновик');
+  await waitDraft(b, 'Старый черновик');
+  await nav(b, 'history');
+  await b.locator('.history-card summary').click();
+  await b.getByRole('button', { name: 'Редактировать', exact: true }).click();
+  await (await noteField(b)).fill('Изменённая тренировка');
+  await b.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Изменённая тренировка');
+  await a.reload();
+  await ready(a);
+  await a.locator('#finish').click();
+  await a.locator('#history-view').waitFor({ state: 'visible' });
+  await nav(a, 'today');
+  await (await noteField(a)).fill('Актуальный черновик');
+  await waitDraft(a, 'Актуальный черновик');
+  await nav(b, 'data');
+  const exported = await downloadJSON(b, b.locator('#export'));
+  assert.equal(exported.draft.note, 'Актуальный черновик');
+  assert.equal(exported.editing, null);
+  assert.equal(exported.history[0].note, 'Изменённая тренировка');
+
+  const clean = await context.browser().newContext({ serviceWorkers: 'block' });
+  try {
+    await setup(clean);
+    const restored = await clean.newPage();
+    await openApp(restored);
+    await nav(restored, 'data');
+    await importBackup(restored, exported);
+    const saved = await read(restored);
+    assert.deepEqual(saved.history, exported.history);
+    assert.equal(saved.draft.note, exported.draft.note);
+  } finally {
+    await clean.close();
+  }
+}
+
+async function recoveredProfile(context) {
+  const a = await context.newPage(), b = await context.newPage();
+  b.on('dialog', dialog => dialog.accept());
+  await openApp(a);
+  await a.evaluate(() => Hybrid.db.catalog([{
+    id: 'custom:recovery-profile', name: 'Тестовый профиль', sectionId: 'upper',
+    fields: ['weightKg', 'reps'], distanceUnit: 'm', volumeEnabled: false, status: 'main'
+  }]));
+  await a.reload();
+  await ready(a);
+  await openApp(b);
+  for (const page of [a, b]) {
+    await nav(page, 'data');
+    await page.locator('#profile-exercise').selectOption('custom:recovery-profile');
+  }
+  const saveProfile = page => page.getByRole('button', { name: 'Сохранить упражнение' });
+  await a.locator('#profile-status').selectOption('additional');
+  await saveProfile(a).click();
+  await a.getByText('Профиль сохранён. История не удалена.', { exact: true }).waitFor();
+  await b.locator('#profile-status').selectOption('hidden');
+  await saveProfile(b).click();
+  await expectStorageError(b, /Данные изменились в другой вкладке/);
+  await b.getByRole('button', { name: 'Загрузить актуальные данные' }).click();
+  await hiddenError(b);
+  assert.equal(await b.locator('#profile-form').count(), 0);
+  await b.locator('#profile-exercise').selectOption('custom:recovery-profile');
+  assert.equal(await b.locator('#profile-status').inputValue(), 'additional');
+  assert.equal((await read(a)).catalog[0].status, 'additional');
+}
+
+const suites = {
+  versionLifecycle, repeatedRecovery, historyAndJSON, staleHistoryAndImport, storageFailure,
+  pendingSavesAndCancel, staleExport, recoveredProfile
+};
+
+async function main() {
+  const selected = process.argv.slice(2);
+  const names = selected.length ? selected : Object.keys(suites);
+  for (const name of names) assert(Object.hasOwn(suites, name), 'Unknown scenario: ' + name);
+  const browser = await chromium.launch({
+    channel: process.env.HYBRID_BROWSER || 'chrome', headless: true, chromiumSandbox: true
+  });
+  try {
+    for (const name of names) {
+      const context = await browser.newContext({ serviceWorkers: 'block' });
+      const errors = [];
+      context.setDefaultTimeout(8000);
+      context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+      try {
+        await setup(context);
+        await suites[name](context);
+        assert.deepEqual(errors, [], 'Uncaught browser errors');
+        console.log('PASS ' + name);
+      } catch (error) {
+        process.exitCode = 1;
+        console.error('FAIL ' + name, error);
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

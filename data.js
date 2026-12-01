@@ -259,6 +259,18 @@ window.Hybrid = {
   endurance.title = 'Аэробная выносливость';
   endurance.number = '05';
 
+  const rotationalSwing = 'kb-rotational-swing';
+  addExercise(rotationalSwing, 'Вращательный мах гирей двумя руками', 'skill', 'kb-snatch',
+    h.recording.create('weighted', {weight: 'implement', equipment: 'kettlebell', implements: 1}));
+  h.traitLabels.patterns.rotation = 'Вращение';
+  h.exerciseTraits[rotationalSwing] = {area: 'full', patterns: ['rotation'], muscles: ['glutes', 'core', 'shoulders', 'grip']};
+  h.exerciseQualities[rotationalSwing] = {primary: ['power'], secondary: ['coordination']};
+  Object.assign(h.exerciseProfiles[rotationalSwing], {
+    patterns: h.exerciseTraits[rotationalSwing].patterns,
+    muscles: h.exerciseTraits[rotationalSwing].muscles,
+    primaryQualities: h.exerciseQualities[rotationalSwing].primary,
+    secondaryQualities: h.exerciseQualities[rotationalSwing].secondary
+  });
   addExercise('trap-bar-deadlift', 'Тяга трэп-грифа', 'strength', 'deadlift', {...h.recording.defaults.deadlift});
   addExercise('dumbbell-press', 'Жим гантелей стоя', 'strength', 'kb-press', {...h.recording.defaults['kb-press'], equipment: 'dumbbell', implements: 2});
   addExercise('suitcase-carry', 'Перенос в одной руке', 'capacity', 'farmer', {...h.recording.defaults.farmer, implements: 1});
@@ -360,6 +372,7 @@ window.Hybrid = {
   h.legacySections = [{...oldStrength, title: 'Сила — старые записи'}];
   h.catalogGroups = [
     {id: 'power', title: 'Основные', sectionId: 'skill', exerciseIds: ['barbell-snatch', 'clean-and-jerk']},
+    {id: 'power-extra', title: 'Дополнительные', sectionId: 'skill', additional: true, exerciseIds: ['kb-rotational-swing']},
     {id: 'lower-main', title: 'Основные', sectionId: 'lower', exerciseIds: ['front-squat', 'deadlift']},
     {id: 'lower-extra', title: 'Дополнительные', sectionId: 'lower', additional: true, exerciseIds: ['zercher-squat', 'romanian-deadlift']},
     {id: 'upper-main', title: 'Основные', sectionId: 'upper', exerciseIds: ['press', 'bench', 'pullup']},

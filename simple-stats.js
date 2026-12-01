@@ -2,7 +2,7 @@
 (() => {
  const h=Hybrid,has=(r,k)=>r[k]!==undefined&&r[k]!==null&&r[k]!==''&&Number.isFinite(Number(r[k]));
  function startDate(period,end=h.model.today()){
-  if(period==='all')return '';const d=new Date(end+'T12:00:00Z');if(period==='week')d.setUTCDate(d.getUTCDate()-6);else{const day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-({month:1,half:6,year:12}[period]||0));const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(day,last))}return d.toISOString().slice(0,10);
+  if(period==='all')return '';const d=new Date(end+'T12:00:00Z');if(period==='week')d.setUTCDate(d.getUTCDate()-6);else{const day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-({month:1,quarter:3,half:6,year:12}[period]||0));const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(day,last))}return d.toISOString().slice(0,10);
  }
  const inRange=(history,period,end=h.model.today())=>{const start=startDate(period,end);return history.filter(w=>(!start||w.date>=start)&&w.date<=end).slice().sort((a,b)=>a.date.localeCompare(b.date)||(a.completedAt||'').localeCompare(b.completedAt||''))};
  function exercise(history,id,{period='month',variant='all',basis='all',weight='all'}={}){
@@ -21,11 +21,13 @@
     });
    }
   }
-  const allowed = ['setsCount','weightKgMax','addedWeightKgMax','repsSum','durationSecSum','distanceMSum','distanceMMax','pace','successfulAttempts','failedAttempts','totalAttempts','successRate'];
+  const allowed = ['setsCount','weightKgMax','addedWeightKgMax','repsSum','durationSecSum','distanceMSum','distanceMMax','pace','successfulAttempts','failedAttempts','totalAttempts','successRate','volume'];
   return [...groups].map(([date, records]) => {
    const metrics = h.model.metrics({exerciseId: id, records});
    const bases = new Set(records.filter(record => {const outcome=h.model.attemptOutcome({exerciseId:id},record);return has(record,'weightKg')&&(h.attemptExerciseIds.includes(id)?outcome.successful>0:!(outcome.failed>0&&outcome.successful===0));}).map(record => record._basis));
    if (bases.size > 1) delete metrics.weightKgMax;
+   // The existing volume calculation is comparable only for a known total weight.
+   if(records.some(record=>has(record,'weightKg')&&has(record,'reps')&&record._basis!=='total'))delete metrics.volume;
    if(id==='burpee'){const reps=records.filter(r=>has(r,'reps')).map(r=>Number(r.reps));if(reps.length){metrics.repsMax=Math.max(...reps);metrics.repsMin=Math.min(...reps);allowed.push('repsMax','repsMin')}}
    if(id==='farmer'){
     const valid=records.filter(r=>has(r,'weightKg')&&has(r,'distanceM'));
