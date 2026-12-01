@@ -135,6 +135,99 @@ async function versionLifecycle(context) {
   assert.equal(await app.locator('#workout-date').isDisabled(), true);
 }
 
+async function startupMigration(context) {
+  const fixture = await context.newPage();
+  await fixture.goto(origin + '/fixture-blank');
+  const legacyWorkout = (id, note, sets) => ({
+    schemaVersion: 1, date: '2026-11-01', note,
+    items: [{ id, sectionId: 'strength', exerciseId: 'squat', name: 'Приседания',
+      weight: '80', reps: '5', sets, time: '', note: '' }]
+  });
+  const history = [{
+    ...legacyWorkout('history-exercise', 'Старая история', '2'),
+    id: 'legacy-workout', completedAt: '2026-11-01T12:00:00.000Z'
+  }];
+  const draft = legacyWorkout('draft-exercise', 'Старый черновик', '1');
+  // Keep the migration revision independent of lazy catalog creation during the first render.
+  const catalog = [{
+    id: draft.items[0].exerciseId, name: draft.items[0].name,
+    fields: ['weightKg', 'reps'], distanceUnit: 'm', volumeEnabled: false
+  }];
+  await fixture.evaluate(({ history, draft, catalog }) => new Promise((resolve, reject) => {
+    const request = indexedDB.open('hybrid-training:/', 1);
+    request.onerror = () => reject(request.error);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('history', { keyPath: 'id' }).add(history[0]);
+      const settings = request.result.createObjectStore('settings');
+      settings.put(draft, 'draft');
+      settings.put(catalog, 'catalog');
+    };
+    request.onsuccess = () => { request.result.close(); resolve(); };
+  }), { history, draft, catalog });
+
+  const failed = await context.newPage();
+  await failed.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === 'settings' && key === '__revision') {
+        throw new DOMException('Synthetic migration revision failure', 'QuotaExceededError');
+      }
+      return put.apply(this, arguments);
+    };
+  });
+  await failed.goto(origin);
+  await expectStorageError(failed, /Synthetic migration revision failure/);
+  const aborted = await read(failed);
+  assert.deepEqual(aborted.history, history);
+  assert.deepEqual(aborted.draft, draft);
+  assert.deepEqual(aborted.catalog, catalog);
+  assert.equal(aborted.revision, 0);
+  assert.equal(aborted.legacySnapshot, undefined);
+  await failed.close();
+
+  const app = await context.newPage();
+  await openApp(app);
+  await hiddenError(app);
+  const migrated = await read(app);
+  const version = await fixture.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('hybrid-training:/');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const { version } = request.result;
+      request.result.close();
+      resolve(version);
+    };
+  }));
+  assert.equal(version, 2);
+  assert.equal(migrated.revision, 1);
+  assert.deepEqual(migrated.catalog, catalog);
+  assert.equal(migrated.history.length, 1);
+  assert.equal(migrated.history[0].id, history[0].id);
+  assert.equal(migrated.history[0].completedAt, history[0].completedAt);
+  assert(Number.isFinite(Date.parse(migrated.legacySnapshot.migratedAt)));
+  assert.deepEqual(migrated.legacySnapshot.history, history);
+  assert.deepEqual(migrated.legacySnapshot.draft, draft);
+  for (const [workout, original, sets] of [
+    [migrated.history[0], history[0], 2], [migrated.draft, draft, 1]
+  ]) {
+    assert.equal(workout.schemaVersion, 2);
+    assert.equal(workout.legacyLayout, 'four');
+    assert.equal(workout.date, original.date);
+    assert.equal(workout.note, original.note);
+    const exercises = workout.sections.flatMap(section => section.exercises);
+    assert.equal(exercises.length, 1);
+    const [exercise] = exercises;
+    assert.equal(exercise.id, original.items[0].id);
+    assert.equal(exercise.exerciseId, original.items[0].exerciseId);
+    assert.deepEqual(exercise.records.map(record => [record.id, record.weightKg, record.reps]),
+      Array.from({ length: sets }, (_, i) => [exercise.id + ':record:' + (i + 1), 80, 5]));
+  }
+  await app.reload();
+  await ready(app);
+  await hiddenError(app);
+  assert.deepEqual(await read(app), migrated);
+}
+
 async function repeatedRecovery(context) {
   const a = await context.newPage(), b = await context.newPage();
   await openApp(a);
@@ -489,7 +582,7 @@ async function recoveredProfile(context) {
 }
 
 const suites = {
-  versionLifecycle, repeatedRecovery, historyAndJSON, staleHistoryAndImport, storageFailure,
+  versionLifecycle, startupMigration, repeatedRecovery, historyAndJSON, staleHistoryAndImport, storageFailure,
   pendingSavesAndCancel, staleExport, recoveredProfile
 };
 
