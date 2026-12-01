@@ -151,6 +151,13 @@
         </div>
       </details>
       <details class="stats-section" id="stats-frequency-panel"><summary>Частота упражнений</summary><div class="stats-body"><div class="frequency-columns" aria-hidden="true"><span>Упражнение</span><span>Тренировок за 4 недели</span></div><div id="exercise-frequency"></div></div></details>
+      <details class="stats-section" id="stats-patterns-panel">
+        <summary>Двигательные паттерны</summary>
+        <div class="stats-body">
+          <p class="chart-caption">Последние 28 дней. Один подход может относиться к нескольким паттернам.</p>
+          <div id="movement-patterns" class="movement-patterns"></div>
+        </div>
+      </details>
       <details class="stats-section" id="stats-activity-panel"><summary>Активность</summary><div class="stats-body"><p id="activity-recent"></p><div class="activity-scroll"><div id="activity-grid" class="activity-grid" role="group" aria-label="Активность по дням. Стрелки переключают даты, Home и End переходят к началу и концу карты."></div></div><p id="activity-date" class="chart-caption" role="status"></p><p id="activity-average" class="chart-caption"></p></div></details>
       <details class="stats-section" id="stats-workout-panel"><summary>Время по блокам</summary><div class="stats-body"><label>Тренировка<select id="stats-workout"></select></label><label id="workout-period-label">Период<select id="workout-period"><option value="week">Неделя</option><option value="month">Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all" selected>Всё время</option></select></label><div id="workout-stats"></div></div></details>
       <details class="stats-section" id="stats-trend-panel"><summary>Время по датам</summary><div class="stats-body"><div class="chart-controls"><label>Период<select id="time-period"><option value="week">Неделя</option><option value="month" selected>Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all">Всё время</option></select></label></div><p class="chart-caption">Минуты за день</p><div id="time-legend" class="chart-legend"></div><div id="time-graph"></div></div></details>

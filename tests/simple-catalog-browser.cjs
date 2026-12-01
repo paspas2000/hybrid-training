@@ -3,11 +3,11 @@ const {chromium}=require('playwright'),http=require('node:http'),fs=require('nod
 (async()=>{const root=process.cwd(),server=http.createServer((req,res)=>{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);const file=path.join(root,pathname==='/'?'index.html':pathname);if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return}fs.readFile(file,(err,data)=>{if(err){res.writeHead(404).end();return}res.setHeader('Content-Type',({'.js':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json'})[path.extname(file)]||'text/plain');res.end(data)})});await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;try{browser=await chromium.launch({channel:process.env.HYBRID_BROWSER||'chrome',headless:true});const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);page.on('dialog',d=>d.accept());const open=async id=>{if(await page.locator('#back-blocks').isVisible())await page.locator('#back-blocks').click();await page.locator('.block-tile[data-section="'+id+'"]').click()};const picker=async()=>{await page.locator('#add-exercise').click()};const add=async name=>{await picker();await page.locator('#exercise-search').fill(name);await page.locator('.exercise-option').filter({hasText:name}).first().click()};
 const expectedFolders = [
-  ['skill', ['power', 'power-extra']],
+  ['skill', ['power']],
   ['lower', ['lower-main', 'lower-extra']],
   ['upper', ['upper-main', 'upper-extra']],
   ['capacity', ['applied', 'applied-extra']],
-  ['anaerobic', ['repeated']],
+  ['anaerobic', ['repeated', 'repeated-extra']],
   ['endurance', ['aerobic']]
 ];
 for (const [id, groups] of expectedFolders) {
@@ -15,9 +15,10 @@ for (const [id, groups] of expectedFolders) {
   await picker();
   const currentGroups = page.locator('#exercise-options > .catalog-folder');
   assert.deepEqual(await currentGroups.evaluateAll(folders => folders.map(folder => folder.dataset.catalogGroup)), groups, id);
-  assert.equal(await page.locator('.catalog-folder').count(), 10);
-  if (id === 'skill') {
-    const extra = page.locator('#exercise-options > [data-catalog-group="power-extra"]');
+  assert.equal(await page.locator('.catalog-folder').count(), id === 'anaerobic' ? 10 : 9);
+  if (id === 'skill') assert.equal(await page.locator('[data-exercise-id="kb-rotational-swing"]').count(), 0);
+  if (id === 'anaerobic') {
+    const extra = page.locator('#exercise-options > [data-catalog-group="repeated-extra"]');
     const swing = extra.locator('[data-exercise-id="kb-rotational-swing"]');
     assert.equal(await extra.getAttribute('open'), null);
     assert.equal(await swing.count(), 1);

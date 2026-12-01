@@ -11,6 +11,7 @@ const metricNames={
  carryVolume:'Объём переносов',durationSecSum:'Продолжительность',distanceMSum:'Дистанция',
  roundsSum:'Круги',volume:'Силовой объём',pace:'Темп',speed:'Средняя скорость'
 };
+const rotationSwingId='kb-rotational-swing';
 let statsPeriod='month',statsBlock='',statsExerciseId='',history=[],draft=model.empty(),catalog=[],templates=[],legacySnapshot,ready=false,busy=false,pickerSection,pickerGroupId,editingGroupId,groupSectionId,editingWorkoutId,editingOriginalDraft,editingBase,pendingImport,waitingWorker,queue=Promise.resolve(),toastTimer,undoAction;
 let writeBlocked=false, conflictCopy=null, conflictId=null, conflictSaved=false, conflictDownloaded=false, conflictPersistence=Promise.resolve();
 let pendingDraftSaves=0;
@@ -389,8 +390,9 @@ function renderRecordFields(root,exercise,r,def,onChange){
   return wrap;
  }
  shown.forEach(key=>root.append(field(key)));
- const strength=draft.sections.some(s=>['lower','upper','strength'].includes(s.id)&&s.exercises.includes(exercise));
- if(r.sets!==undefined||strength&&!r.circuitRound){
+ const groupedSets=exercise.exerciseId===rotationSwingId||
+  draft.sections.some(s=>['lower','upper','strength'].includes(s.id)&&s.exercises.includes(exercise));
+ if(r.sets!==undefined||groupedSets&&!r.circuitRound){
   if(shown.length===2)root.classList.add('with-sets');
   const wrap=el('label','Подходы'),input=document.createElement('input');input.type='number';input.dataset.field='sets';input.min='1';input.max='500';input.step='1';input.inputMode='numeric';input.required=true;input.className='set-count';input.value=String(model.setCount(r));input.oninput=()=>{if(input.value==='')delete r.sets;else r.sets=Number(input.value);onChange()};wrap.append(input);root.append(wrap);
  }
@@ -642,7 +644,7 @@ function openRecordEditor(exercise,record,def,number,circuit){
 }
 
 function openPicker(section=null,groupId=null){$('#picker-filters').open=false;$('#close-picker').textContent=groupId?'Готово':'×';pickerSection=section;pickerGroupId=groupId;$('#picker-title').textContent=groupId?(draft.groups||[]).find(item=>item.id===groupId)?.name||'Комплекс':'Каталог упражнений';$('#picker-section').value=section?.id||'';$('#exercise-search').value='';$('#equipment-filter').value='all';$('#custom-name').value='';$('#custom-equipment').value='';renderPicker();$('#picker').showModal()}
-function exerciseSection(id){return pickerSection||sections.find(s=>s.id===blockId(catalog.find(d=>d.id===id)?.sectionId||Hybrid.personalSectionFor(id),id))||sections[1]}
+function exerciseSection(id){if(id===rotationSwingId)return sectionDefinition('anaerobic');return pickerSection||sections.find(s=>s.id===blockId(catalog.find(d=>d.id===id)?.sectionId||Hybrid.personalSectionFor(id),id))||sections[1]}
 function favoriteIn(def,sectionId=null){if(!def)return false;if(Array.isArray(def.favoriteSections))return sectionId?def.favoriteSections.some(id=>blockId(id)===sectionId):def.favoriteSections.length>0;return !!def.favorite&&(!sectionId||Hybrid.catalogGroups.some(g=>g.sectionId===sectionId&&g.exerciseIds.includes(def.id))||def.sectionId===sectionId)}
 function toggleFavorite(id,name){const def=definition(id,name);if(pickerSection){const values=new Set((def.favoriteSections||sections.filter(s=>favoriteIn(def,s.id)).map(s=>s.id)).map(blockId));if(values.has(pickerSection.id))values.delete(pickerSection.id);else values.add(pickerSection.id);def.favoriteSections=[...values];def.favorite=values.size>0}else{def.favorite=!favoriteIn(def);delete def.favoriteSections}saveCatalog();renderPicker();renderQuickChoices()}
 function libraryEntries(){
@@ -759,7 +761,7 @@ function updateTrainingDock(activeBlock=Hybrid.timing.activeBlock(draft)){
 }
 function renderPicker(){
  const root=$('#exercise-options'),q=$('#exercise-search').value.toLocaleLowerCase('ru').trim(),equipment=$('#equipment-filter').value,openFolders=new Set([...root.querySelectorAll('details[open]')].map(e=>e.dataset.catalogGroup||'other'));root.replaceChildren();
- const recent=recentFor(pickerSection?.id),entries=libraryEntries().filter(e=>{const groups=Hybrid.catalogGroups.filter(g=>g.exerciseIds.includes(e.id));return (!q||((e.name+' '+groups.map(g=>g.title).join(' ')).toLocaleLowerCase('ru').includes(q)||(Hybrid.defaultVariants[e.id]||[]).some(v=>(' '+v.toLocaleLowerCase('ru').replace(/[(),]/g,' ')).includes(' '+q))))&&(equipment==='all'||(catalog.find(d=>d.id===e.id)?.equipment||Hybrid.equipment[e.id]||'')===equipment)}),byId=new Map(entries.map(e=>[e.id,e]));
+ const recent=recentFor(pickerSection?.id),entries=libraryEntries().filter(e=>{if(e.id===rotationSwingId&&pickerSection&&pickerSection.id!=='anaerobic')return false;const groups=Hybrid.catalogGroups.filter(g=>g.exerciseIds.includes(e.id));return (!q||((e.name+' '+groups.map(g=>g.title).join(' ')).toLocaleLowerCase('ru').includes(q)||(Hybrid.defaultVariants[e.id]||[]).some(v=>(' '+v.toLocaleLowerCase('ru').replace(/[(),]/g,' ')).includes(' '+q))))&&(equipment==='all'||(catalog.find(d=>d.id===e.id)?.equipment||Hybrid.equipment[e.id]||'')===equipment)}),byId=new Map(entries.map(e=>[e.id,e]));
  function rows(items,parent){for(const {id,name} of items){const row=el('div','','picker-option-row');row.dataset.exerciseId=id;const favorite=favoriteIn(catalog.find(d=>d.id===id),pickerSection?.id);row.append(btn(name+(pickerGroupId&&groupMembers(draft,(draft.groups||[]).find(g=>g.id===pickerGroupId)).some(m=>m.exercise.exerciseId===id)?'  ✓':'  +'),()=>addExercise(id,name),'exercise-option'),btn(favorite?'★':'☆',()=>toggleFavorite(id,name),'favorite-button',(favorite?'Убрать из избранного: ':'В избранное: ')+name));parent.append(row)}}
  if(q){rows(entries,root);if(!entries.length)root.append(el('p','Ничего не найдено. Можно добавить своё упражнение.','muted'));return}
  const favorites=entries.filter(e=>favoriteIn(catalog.find(d=>d.id===e.id),pickerSection?.id)),seen=new Set(favorites.map(e=>e.id)),last=entries.filter(e=>!seen.has(e.id)&&recent.has(e.id)).sort((a,b)=>recent.get(a.id)-recent.get(b.id)).slice(0,5);
@@ -1229,6 +1231,7 @@ function chart(root,series,type='line',{lab=false,adaptive=false,axisLabel=fmt,t
 }
 function renderStats(){
  renderExerciseFrequency();
+ renderMovementPatterns();
  const grid=$('#activity-grid'), detail=$('#activity-date');
  grid.replaceChildren();
  detail.textContent='Выбери день, чтобы увидеть число тренировок.';
@@ -1324,6 +1327,49 @@ function renderStatsPicker(){
  }
  select.value=previous&&[...select.options].some(option=>option.value===previous)?previous:(select.options[1]?.value||'');
  renderExerciseOptions();
+}
+function patternLoad({exercise,record,date}){
+ const parts=[];
+ const has=key=>record[key]!=null&&record[key]!=='';
+ if(has('weightKg')){
+  const basis=exercise.recording?Hybrid.recording.weightLabel(exercise.recording).replace(', кг','').toLowerCase():basisNames[record.weightBasis];
+  if(basis)parts.push(basis+' '+fmt(record.weightKg)+' кг');
+ }
+ if(has('addedWeightKg'))parts.push('доп. вес '+fmt(record.addedWeightKg)+' кг');
+ if(has('reps'))parts.push(fmt(record.reps)+' повт.');
+ if(has('distanceM'))parts.push(fmt(record.distanceM)+' м');
+ if(has('durationSec'))parts.push(model.formatDuration(record.durationSec));
+ if(has('rounds'))parts.push(fmt(record.rounds)+' кр.');
+ return parts.length?['Последняя запись с нагрузкой',dateLabel(date),exercise.variant,...parts].filter(Boolean).join(' · '):'';
+}
+function renderMovementPatterns(){
+ const end=model.today(),from=new Date(end+'T00:00:00Z');
+ from.setUTCDate(from.getUTCDate()-27);
+ const analysis=Hybrid.coach.analyze(history,allProfiles(),{start:from.toISOString().slice(0,10),end});
+ const root=$('#movement-patterns');
+ root.replaceChildren();
+ const keys=new Set(['rotation','antiRotation','antiLateralFlexion',...analysis.patternDetails.keys()]);
+ for(const key of keys){
+  const detail=analysis.patternDetails.get(key),row=el('details','','movement-pattern');
+  const summary=el('summary'),title=el('strong',Hybrid.traitLabels.patterns[key]);
+  const sessions=analysis.patterns[key]||0,sets=detail?.sets||0;
+  summary.append(title,el('span',sessions+' '+plural(sessions,['тренировка','тренировки','тренировок'])+
+   ' · '+sets+' '+plural(sets,['подход','подхода','подходов']),'pattern-metrics'));
+  summary.append(el('small',detail?'Последнее выполнение · '+dateLabel(detail.lastDate):'Нет записей за период'));
+  row.append(summary);
+  if(detail){
+   const list=el('ul','','pattern-exercises');
+   for(const item of detail.exercises.values()){
+    const entry=el('li');
+    entry.append(el('strong',item.name),el('span',item.sets+' '+plural(item.sets,['подход','подхода','подходов'])));
+    const load=item.sample&&patternLoad(item.sample);
+    if(load)entry.append(el('small',load));
+    list.append(entry);
+   }
+   row.append(list);
+  }else row.append(el('p','За последние 28 дней нет фактических подходов.','chart-caption'));
+  root.append(row);
+ }
 }
 function renderExerciseFrequency(){
  const root=$('#exercise-frequency');

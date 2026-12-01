@@ -7,7 +7,7 @@ assert.equal(h.catalogGroups.filter(group=>!group.additional).reduce((n,group)=>
 assert.equal(h.catalogGroups.filter(group=>group.additional).reduce((n,group)=>n+group.exerciseIds.length,0),6);
 assert.equal(h.recording.weightLabel(h.recording.defaults['lu-raise']),'Вес одного блина, кг');
 assert.deepEqual(Array.from(h.recording.fields(h.recording.defaults.burpee)),['reps','durationSec']);
-assert.equal(h.blockForExercise('kb-rotational-swing'),'skill');
+assert.equal(h.blockForExercise('kb-rotational-swing'),'anaerobic');
 assert.equal(h.attemptExerciseIds.includes('kb-rotational-swing'),false);
 assert.deepEqual(Array.from(h.recording.fields(h.recording.defaults['kb-rotational-swing'])),['weightKg','reps']);
 const old={schemaVersion:2,date:m.today(),note:'',id:'old',completedAt:new Date().toISOString(),sections:[{id:'skill',exercises:[]},{id:'strength',exercises:[{id:'e',exerciseId:'deadlift',name:'Становая тяга',note:'',records:[{id:'r',weightKg:120,reps:5}]}]},{id:'capacity',exercises:[]},{id:'endurance',exercises:[]}],sectionTiming:{strength:{elapsedSec:120},capacity:{elapsedSec:180},endurance:{elapsedSec:60}}};
@@ -17,6 +17,14 @@ assert.deepEqual(Object.keys(roundTrip.sectionTiming).sort(),['capacity','endura
 assert.equal(roundTrip.sectionTiming.strength.elapsedSec,120);
 const points=Object.fromEntries(h.simpleStats.timeSeries([roundTrip],'all').map(series=>[series.id,series.points[0].value]));
 assert.deepEqual(points,{skill:null,lower:null,upper:null,capacity:null,anaerobic:null,endurance:1});
+const swing=h.model.empty(),swingId='kb-rotational-swing',motion={id:'rotate',exerciseId:swingId,name:'Старое название маха',recording:h.recording.defaults[swingId],records:[{id:'rotate-set',weightKg:12,reps:10,sets:3,weightBasis:'perImplement'}]};
+swing.sections.find(section=>section.id==='skill').exercises.push(motion);
+const restoredSwing=m.validate(JSON.parse(JSON.stringify({...swing,id:'old-motion',completedAt:old.completedAt})),true);
+const savedMotion=restoredSwing.sections.find(section=>section.id==='skill').exercises[0];
+assert.equal(savedMotion.exerciseId,swingId);assert.equal(savedMotion.name,motion.name);assert.equal(savedMotion.records[0].sets,3);
+assert.equal(restoredSwing.sections.find(section=>section.id==='anaerobic').exercises.length,0);
+assert(!h.sections.find(section=>section.id==='skill').exercises.some(([id])=>id===swingId));
+assert.deepEqual(Array.from(h.personalLibrary.anaerobic.additional),[swingId]);
 const five=structuredClone(old);five.sections.splice(3,0,{id:'anaerobic',exercises:[]});five.sectionTiming.anaerobic={elapsedSec:30};const restoredFive=m.validate(five,true);assert.equal(restoredFive.legacyLayout,'five');assert.equal(t.statTotal(restoredFive,'capacity'),180);assert.equal(t.statTotal(restoredFive,'anaerobic'),30);assert.equal(t.statTotal(restoredFive,'lower'),null);assert.equal(h.simpleStats.timeSeries([restoredFive],'all').length,6);
 const active=m.empty();t.toggleBlock(active,'lower',0);t.toggleBlock(active,'upper',30000);assert.equal(t.total(active,'lower'),30);assert.equal(t.activeBlock(active),'upper');t.stopAll(active,60000);assert.equal(t.total(active,'upper'),30);
 assert.equal(m.template({id:'t',name:'Старый',createdAt:old.completedAt,workout:old}).workout.sections.find(s=>s.id==='strength').exercises[0].records[0].reps,5);

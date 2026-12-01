@@ -260,11 +260,13 @@ window.Hybrid = {
   endurance.number = '05';
 
   const rotationalSwing = 'kb-rotational-swing';
-  addExercise(rotationalSwing, 'Вращательный мах гирей двумя руками', 'skill', 'kb-snatch',
+  addExercise(rotationalSwing, 'Вращательный мах гирей двумя руками', 'anaerobic', 'kb-snatch',
     h.recording.create('weighted', {weight: 'implement', equipment: 'kettlebell', implements: 1}));
-  h.traitLabels.patterns.rotation = 'Вращение';
+  Object.assign(h.traitLabels.patterns, {
+    rotation: 'Ротация', antiRotation: 'Антиротация', antiLateralFlexion: 'Антилатеральное сгибание'
+  });
   h.exerciseTraits[rotationalSwing] = {area: 'full', patterns: ['rotation'], muscles: ['glutes', 'core', 'shoulders', 'grip']};
-  h.exerciseQualities[rotationalSwing] = {primary: ['power'], secondary: ['coordination']};
+  h.exerciseQualities[rotationalSwing] = {primary: ['power'], secondary: ['coordination', 'strengthEndurance']};
   Object.assign(h.exerciseProfiles[rotationalSwing], {
     patterns: h.exerciseTraits[rotationalSwing].patterns,
     muscles: h.exerciseTraits[rotationalSwing].muscles,
@@ -274,6 +276,11 @@ window.Hybrid = {
   addExercise('trap-bar-deadlift', 'Тяга трэп-грифа', 'strength', 'deadlift', {...h.recording.defaults.deadlift});
   addExercise('dumbbell-press', 'Жим гантелей стоя', 'strength', 'kb-press', {...h.recording.defaults['kb-press'], equipment: 'dumbbell', implements: 2});
   addExercise('suitcase-carry', 'Перенос в одной руке', 'capacity', 'farmer', {...h.recording.defaults.farmer, implements: 1});
+  for (const id of ['suitcase-carry', 'shoulder-carry']) {
+    const patterns = [...h.exerciseTraits[id].patterns, 'antiLateralFlexion'];
+    h.exerciseTraits[id].patterns = patterns;
+    h.exerciseProfiles[id].patterns = patterns;
+  }
   addExercise('medball-side-throw', 'Боковой бросок медбола', 'skill', 'medball', {...h.recording.defaults.medball});
   addExercise('uphill-walk', 'Ходьба в гору', 'endurance', 'walk', {...h.recording.defaults.walk});
   addExercise('shuttle-run', 'Челночный бег', 'anaerobic', 'run', {...h.recording.defaults.run});
@@ -372,7 +379,6 @@ window.Hybrid = {
   h.legacySections = [{...oldStrength, title: 'Сила — старые записи'}];
   h.catalogGroups = [
     {id: 'power', title: 'Основные', sectionId: 'skill', exerciseIds: ['barbell-snatch', 'clean-and-jerk']},
-    {id: 'power-extra', title: 'Дополнительные', sectionId: 'skill', additional: true, exerciseIds: ['kb-rotational-swing']},
     {id: 'lower-main', title: 'Основные', sectionId: 'lower', exerciseIds: ['front-squat', 'deadlift']},
     {id: 'lower-extra', title: 'Дополнительные', sectionId: 'lower', additional: true, exerciseIds: ['zercher-squat', 'romanian-deadlift']},
     {id: 'upper-main', title: 'Основные', sectionId: 'upper', exerciseIds: ['press', 'bench', 'pullup']},
@@ -380,6 +386,7 @@ window.Hybrid = {
     {id: 'applied', title: 'Основные', sectionId: 'capacity', exerciseIds: ['farmer']},
     {id: 'applied-extra', title: 'Дополнительные', sectionId: 'capacity', additional: true, exerciseIds: ['suitcase-carry']},
     {id: 'repeated', title: 'Основные', sectionId: 'anaerobic', exerciseIds: ['burpee']},
+    {id: 'repeated-extra', title: 'Дополнительные', sectionId: 'anaerobic', additional: true, exerciseIds: ['kb-rotational-swing']},
     {id: 'aerobic', title: 'Основные', sectionId: 'endurance', exerciseIds: ['run']}
   ];
   h.activeExerciseIds = [...new Set(h.catalogGroups.flatMap(group => group.exerciseIds))];

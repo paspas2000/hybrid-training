@@ -22,8 +22,39 @@
 
  function analyze(history,all,{start='',end='',last=null}={}){
   const workouts=history.filter(w=>(!start||w.date>=start)&&(!end||w.date<=end)).sort((a,b)=>b.date.localeCompare(a.date)||(b.completedAt||'').localeCompare(a.completedAt||''));if(last)workouts.splice(last);
-  const lookup=new Map(all.map(p=>[p.id,p])),out={workouts,patterns:{},primary:{},exercises:{},unknown:0};
-  for(const w of workouts){const patterns=new Set(),primary=new Set(),exercises=new Set();for(const section of w.sections)for(const e of section.exercises){if(!e.records.some(h.model.isActual))continue;exercises.add(e.exerciseId);const p=lookup.get(e.exerciseId);if(!p){out.unknown++;continue}p.patterns.forEach(key=>patterns.add(key));p.primaryQualities.forEach(key=>primary.add(key));if(!p.patterns.length&&!p.primaryQualities.length)out.unknown++}for(const [key,seen] of [['patterns',patterns],['primary',primary],['exercises',exercises]])for(const id of seen)out[key][id]=(out[key][id]||0)+1;}return out;
+  const lookup=new Map(all.map(p=>[p.id,p]));
+  const out={workouts,patterns:{},primary:{},exercises:{},unknown:0,totalSets:0,patternDetails:new Map()};
+  const measured=record=>h.model.keys.some(key=>record[key]!=null&&record[key]!=='');
+  for(const workout of workouts){
+   const patterns=new Set(),primary=new Set(),exercises=new Set();
+   for(const section of workout.sections)for(const exercise of section.exercises){
+    const records=exercise.records.filter(record=>h.model.isActual(record)&&
+     (measured(record)||record.marked||record.attempts?.successful>0||record.attempts?.failed>0));
+    if(!records.length)continue;
+    const id=exercise.exerciseId,setCount=records.reduce((n,record)=>n+h.model.setCount(record),0);
+    out.totalSets+=setCount;
+    exercises.add(id);
+    const profile=lookup.get(id);
+    if(!profile){out.unknown++;continue}
+    for(const key of new Set(profile.patterns)){
+     patterns.add(key);
+     if(!out.patternDetails.has(key))out.patternDetails.set(key,{lastDate:workout.date,sets:0,exercises:new Map()});
+     const detail=out.patternDetails.get(key);
+     detail.sets+=setCount;
+     if(!detail.exercises.has(id))detail.exercises.set(id,{name:exercise.name,sets:0});
+     const item=detail.exercises.get(id);
+     item.sets+=setCount;
+     const record=records.findLast(measured);
+     if(!item.sample&&record)item.sample={date:workout.date,exercise,record};
+    }
+    profile.primaryQualities.forEach(key=>primary.add(key));
+    if(!profile.patterns.length&&!profile.primaryQualities.length)out.unknown++;
+   }
+   for(const [key,seen] of [['patterns',patterns],['primary',primary],['exercises',exercises]]){
+    for(const id of seen)out[key][id]=(out[key][id]||0)+1;
+   }
+  }
+  return out;
  }
  h.coach={validateProfile,profiles,analyze};
 })();
