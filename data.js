@@ -187,7 +187,8 @@ window.Hybrid = {
  const included=new Set(h.catalogGroups.flatMap(g=>g.exerciseIds));
  for(const [id,profile] of Object.entries(h.exerciseProfiles)){const status=included.has(id)?'main':'hidden';h.libraryStatus[id]=status;profile.status=status;}
  h.personalLibrary=Object.fromEntries(h.sections.map(s=>[s.id,{main:[...new Set(h.catalogGroups.filter(g=>g.sectionId===s.id).flatMap(g=>g.exerciseIds))],additional:[]}])) ;
- h.personalSectionFor=(id,selected=null)=>selected&&h.sections.some(s=>s.id===selected)?selected:h.catalogGroups.find(g=>g.exerciseIds.includes(id))?.sectionId||h.exerciseProfiles[id]?.sectionId||'strength';
+ h.catalogGroupsForExercise=id=>h.catalogGroups.filter(group=>group.exerciseIds.includes(id));
+ h.personalSectionFor=(id,selected=null)=>selected&&h.sections.some(s=>s.id===selected)?selected:h.catalogGroupsForExercise(id)[0]?.sectionId||h.exerciseProfiles[id]?.sectionId||'strength';
  h.defaultVariants.deadlift=['Классическая','Сумо'];h.defaultVariants['clean-and-jerk']=['Полный цикл'];
  h.defaultVariants['barbell-snatch']=['Полный, с пола','Силовой, с пола','Полный, с виса','Силовой, с виса'];h.defaultVariants.clean=[...h.defaultVariants['barbell-snatch']];
  h.defaultVariants['barbell-jerk']=['В ножницы','Толчковый швунг'];h.defaultVariants['kb-press']=['Одной рукой','Двумя гирями'];h.defaultVariants['kb-row']=['Одной рукой','Двумя гирями'];
@@ -391,7 +392,7 @@ window.Hybrid = {
   ];
   h.activeExerciseIds = [...new Set(h.catalogGroups.flatMap(group => group.exerciseIds))];
   for (const [id, profile] of Object.entries(h.exerciseProfiles)) {
-    const group = h.catalogGroups.find(group => group.exerciseIds.includes(id));
+    const group = h.catalogGroupsForExercise(id)[0];
     profile.status = group ? (group.additional ? 'additional' : 'main') : 'hidden';
     h.libraryStatus[id] = profile.status;
     if (group) profile.sectionId = group.sectionId;
@@ -400,6 +401,6 @@ window.Hybrid = {
     main: h.catalogGroups.filter(group => group.sectionId === section.id && !group.additional).flatMap(group => group.exerciseIds),
     additional: h.catalogGroups.filter(group => group.sectionId === section.id && group.additional).flatMap(group => group.exerciseIds)
   }]));
-  h.blockForExercise = id => h.catalogGroups.find(group => group.exerciseIds.includes(id))?.sectionId || (lowerSet.has(id) ? 'lower' : 'upper');
+  h.blockForExercise = id => h.catalogGroupsForExercise(id)[0]?.sectionId || (lowerSet.has(id) ? 'lower' : 'upper');
   h.attemptExerciseIds = ['barbell-snatch', 'clean-and-jerk'];
 })();
