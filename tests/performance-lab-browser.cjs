@@ -175,6 +175,30 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
   assert.match(await page.locator('#activity-date').innerText(),/18 ноября 2026 г\. · 1 тренировка/);
   await activity.locator('summary').evaluate(node=>node.scrollIntoView({block:'start'}));
   await page.screenshot({path:path.join(output,'hybrid-performance-heatmap.png'),animations:'disabled',scale:'css'});
+
+  for(const name of ['today','history','data','today']){
+   await page.locator('[data-view='+name+']').click();
+   await nav.click();
+   assert(await activity.evaluate(node=>node.open));
+   assert.equal(await exercise.inputValue(),'run');
+   assert.equal(await metric.inputValue(),'durationSecSum');
+   assert.equal(await page.locator('[data-lab-block=endurance]').getAttribute('aria-pressed'),'true');
+   assert.equal(await page.locator('[data-lab-period=month]').getAttribute('aria-pressed'),'true');
+  }
+  const redraws=await graph.evaluate(root=>{
+   const observer=new MutationObserver(()=>{});
+   observer.observe(root,{childList:true});
+   document.querySelector('[data-lab-period=quarter]').click();
+   const redraws=observer.takeRecords().flatMap(record=>Array.from(record.addedNodes))
+    .filter(node=>node.nodeName.toLowerCase()==='svg').length;
+   observer.disconnect();
+   return redraws;
+  });
+  assert.equal(redraws,1);
+  assert.equal(await points.count(),4);
+  await graph.locator('.chart-point[tabindex="0"]').press('ArrowLeft');
+  assert.equal(await graph.locator('.chart-point[aria-pressed=true]').getAttribute('data-date'),'2026-11-15');
+  assert(await graph.locator('.chart-point[aria-pressed=true]').evaluate(node=>document.activeElement===node));
   assert.deepEqual(errors,[]);
   console.log('PASS: Performance Lab six blocks, dates, accessible points, basis splits, missing data and heatmap.');
  }finally{

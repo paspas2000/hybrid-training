@@ -8,7 +8,7 @@ const http = require('node:http');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
-const baseline = 'a5a113d';
+const baseline = '7e395c1';
 const workerPath = 'service-worker.js';
 const versionPattern = /const VERSION = '([^']+)';/;
 const mime = {
@@ -37,13 +37,13 @@ function fixtures() {
   const b = readShell(file => readFileSync(path.join(root, file)));
   const rollbackVersion = a.version + '-rollback-test';
   assert.equal(new Set([a.version, b.version, rollbackVersion]).size, 3, 'Each deployment needs its own cache');
-  const historyModule = './history-view.js';
-  assert.equal(a.files.has(historyModule), false);
-  assert(b.files.has(historyModule));
+  const statsModule = './stats-view.js';
+  assert.equal(a.files.has(statsModule), false);
+  assert(b.files.has(statsModule));
   const factsIndex = b.scripts.indexOf('./history-facts.js');
   assert(factsIndex >= 0);
-  assert(b.scripts.indexOf(historyModule) > factsIndex);
-  assert(b.scripts.indexOf(historyModule) < b.scripts.indexOf('./app.js'));
+  assert(b.scripts.indexOf(statsModule) > factsIndex);
+  assert(b.scripts.indexOf(statsModule) < b.scripts.indexOf('./app.js'));
   return [a, b, {
     ...a, version: rollbackVersion,
     worker: a.worker.replace(versionPattern, "const VERSION = '" + rollbackVersion + "';")
@@ -83,6 +83,7 @@ async function assertOffline(context, page, origin, shell, expected) {
   const state = await page.evaluate(async () => ({
     data: await Hybrid.db.read(),
     hasHistoryView: typeof Hybrid.historyView?.create === 'function',
+    hasStatsView: typeof Hybrid.statsView?.create === 'function',
     version: await new Promise((resolve, reject) => {
       const request = indexedDB.open('hybrid-training:/');
       request.onerror = () => reject(request.error);
@@ -97,8 +98,14 @@ async function assertOffline(context, page, origin, shell, expected) {
   assert.equal(state.version, 2);
   assert.deepEqual(state.data, expected);
   assert.equal(state.hasHistoryView, shell.files.has('./history-view.js'));
+  assert.equal(state.hasStatsView, shell.files.has('./stats-view.js'));
   await page.locator('[data-view=history]').click();
   await page.locator('.history-card[data-workout="shell-history"]').waitFor({ state: 'visible' });
+  await page.locator('[data-view=stats]').click();
+  await page.locator('#stats-exercise').selectOption('pullup');
+  await page.locator('#stats-view .chart-settings summary').click();
+  await page.locator('#exercise-period').selectOption('all');
+  await page.locator('#stats-graph .chart-point').waitFor({ state: 'visible' });
   const assets = digests(shell, origin);
   const loaded = await page.evaluate(async urls => Promise.all(urls.map(async url => {
     const response = await fetch(url);

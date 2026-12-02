@@ -192,6 +192,13 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    await navigate('today');
    await dock.click();
    assert.equal(await page.locator('#group-list .record-row').count(),4);
+   await timer.click();
+   await navigate('stats');
+   assert.equal(await dock.getAttribute('data-running'),'');
+   await page.clock.setFixedTime(new Date('2026-11-18T12:00:02Z'));
+   await page.waitForFunction(()=>document.querySelector('#training-dock-time').textContent==='2:10');
+   assert(await page.locator('#stats-view').isVisible());
+   await dock.click();
    await page.locator('#finish').click();
    const historyView=page.locator('#history-view');
    await historyView.waitFor({state:'visible'});
