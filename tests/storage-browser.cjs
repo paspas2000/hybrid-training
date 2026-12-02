@@ -611,6 +611,75 @@ async function staleExport(context) {
   }
 }
 
+async function exportSnapshotPriorities(context) {
+  const a = await context.newPage(), b = await context.newPage();
+  await openApp(a);
+  const workout = await seedWorkout(a, 'snapshot-priority');
+  await a.evaluate(async workout => {
+    const draft = Hybrid.model.empty();
+    draft.note = 'Отдельный исходный черновик';
+    const template = { id: 'snapshot-template', name: 'Исходный шаблон',
+      createdAt: '2026-11-01T12:00:00.000Z', workout: Hybrid.model.validate(workout) };
+    await Hybrid.db.import([workout], draft, [{
+      id: 'custom:snapshot', name: 'Исходный каталог', sectionId: 'upper',
+      fields: ['reps'], distanceUnit: 'm', volumeEnabled: false
+    }], [template], { backup: '2026-11-01T13:00:00.000Z', legacySnapshot: { marker: 'original' } });
+  }, workout);
+  await openApp(b);
+  await nav(b, 'history');
+  await b.locator('.history-card summary').click();
+  await b.getByRole('button', { name: 'Редактировать', exact: true }).click();
+  await (await noteField(b)).fill('Сохранённая правка');
+  await b.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Сохранённая правка');
+  await nav(b, 'data');
+  const stored = await read(b);
+  const regular = await downloadJSON(b, b.locator('#export'));
+  assert.deepEqual(regular.history, stored.history);
+  assert.deepEqual(regular.draft, stored.draft);
+  assert.deepEqual(regular.editing, stored.editing);
+  assert.deepEqual(regular.catalog, stored.catalog);
+  assert.deepEqual(regular.templates, stored.templates);
+  assert.deepEqual(regular.legacySnapshot, stored.legacySnapshot);
+  assert.equal(regular.lastBackup, stored.backup);
+  await b.waitForFunction(async timestamp => (await Hybrid.db.read()).backup === timestamp, regular.exportedAt);
+
+  // A competing writer advances the saved state; B still owns its local editor.
+  await a.evaluate(async () => {
+    const current = await Hybrid.db.read();
+    Hybrid.db.adoptRevision(current.revision);
+    await Hybrid.db.draft({ ...current.draft, note: 'Новый сохранённый черновик' });
+  });
+  await nav(b, 'today');
+  await (await noteField(b)).fill('Несохранённая локальная правка');
+  await expectStorageError(b, /Данные изменились в другой вкладке/);
+  await b.getByText('Отдельная копия сохранена в браузере.', { exact: true }).waitFor();
+  const [copy] = await copies(b);
+  assert(copy);
+  const captured = copy.value;
+  assert.equal(captured.draft.note, 'Отдельный исходный черновик');
+  assert.equal(captured.editing.workout.note, 'Несохранённая локальная правка');
+  assert.equal(captured.editing.base.id, workout.id);
+  assert.deepEqual(captured.history, regular.history);
+  // The loaded catalog is normalized; compare its public export representation.
+  assert.equal(captured.catalog[0].name, 'Исходный каталог');
+  assert.equal(captured.templates[0].name, 'Исходный шаблон');
+  assert.deepEqual(captured.legacySnapshot, { marker: 'original' });
+  assert.equal(captured.lastBackup, null);
+
+  await a.evaluate(async () => {
+    const current = await Hybrid.db.read();
+    Hybrid.db.adoptRevision(current.revision);
+    await Hybrid.db.import([], { ...current.draft, note: 'Ещё более свежие данные' }, [], [], {
+      backup: '2026-11-02T13:00:00.000Z', legacySnapshot: { marker: 'newer' }
+    });
+  });
+  const after = await read(a);
+  const emergencyButton = b.getByRole('button', { name: 'Скачать мои данные' });
+  assert.deepEqual(await downloadJSON(b, emergencyButton), captured);
+  assert.deepEqual(await downloadJSON(b, emergencyButton), captured);
+  assert.deepEqual(await read(a), after);
+}
+
 async function recoveredProfile(context) {
   const a = await context.newPage(), b = await context.newPage();
   b.on('dialog', dialog => dialog.accept());
@@ -643,7 +712,7 @@ async function recoveredProfile(context) {
 
 const suites = {
   versionLifecycle, startupMigration, repeatedRecovery, legacyImportIdempotence, historyAndJSON, staleHistoryAndImport, storageFailure,
-  pendingSavesAndCancel, staleExport, recoveredProfile
+  pendingSavesAndCancel, staleExport, exportSnapshotPriorities, recoveredProfile
 };
 
 async function main() {

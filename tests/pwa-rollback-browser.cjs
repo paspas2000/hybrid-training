@@ -37,6 +37,10 @@ function fixtures() {
   const b = readShell(file => readFileSync(path.join(root, file)));
   const rollbackVersion = a.version + '-rollback-test';
   assert.equal(new Set([a.version, b.version, rollbackVersion]).size, 3, 'Each deployment needs its own cache');
+  const backupModule = './backup.js';
+  assert.equal(a.files.has(backupModule), false);
+  assert(b.files.has(backupModule));
+  assert(b.scripts.indexOf(backupModule) < b.scripts.indexOf('./app.js'));
   const statsModule = './stats-view.js';
   assert.equal(a.files.has(statsModule), false);
   assert(b.files.has(statsModule));
@@ -82,6 +86,7 @@ async function assertOffline(context, page, origin, shell, expected) {
   assert.equal(await page.locator('#workout-note').inputValue(), expected.draft.note);
   const state = await page.evaluate(async () => ({
     data: await Hybrid.db.read(),
+    hasBackup: typeof Hybrid.backup?.planImport === 'function',
     hasHistoryView: typeof Hybrid.historyView?.create === 'function',
     hasStatsView: typeof Hybrid.statsView?.create === 'function',
     version: await new Promise((resolve, reject) => {
@@ -97,6 +102,7 @@ async function assertOffline(context, page, origin, shell, expected) {
   }));
   assert.equal(state.version, 2);
   assert.deepEqual(state.data, expected);
+  assert.equal(state.hasBackup, shell.files.has('./backup.js'));
   assert.equal(state.hasHistoryView, shell.files.has('./history-view.js'));
   assert.equal(state.hasStatsView, shell.files.has('./stats-view.js'));
   await page.locator('[data-view=history]').click();
