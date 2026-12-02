@@ -131,7 +131,7 @@ async function main() {
       server.listen(0, '127.0.0.1', resolve);
     });
     const origin = 'http://127.0.0.1:' + server.address().port + '/';
-    browser = await chromium.launch({ channel: process.env.HYBRID_BROWSER || 'chrome', headless: true });
+    browser = await chromium.launch({ channel: process.env.HYBRID_BROWSER || 'chrome', headless: true, chromiumSandbox: true });
     const context = await browser.newContext();
     context.setDefaultTimeout(8000);
     const page = await context.newPage();

@@ -1,2 +1,3 @@
 # Generated local test artifacts
 /tests/*.png
+/tests/node_modules/

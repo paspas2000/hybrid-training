@@ -19,7 +19,7 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  let browser;
  try{
-  browser=await chromium.launch({channel:process.env.HYBRID_BROWSER||'chrome',headless:true});
+  browser=await chromium.launch({channel:process.env.HYBRID_BROWSER||'chrome',headless:true, chromiumSandbox: true});
   const output=process.env.HYBRID_SCREENSHOT_DIR||os.tmpdir();
   await fs.mkdir(output,{recursive:true});
   for(const motion of ['no-preference','reduce']){
