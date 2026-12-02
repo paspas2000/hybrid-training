@@ -85,6 +85,11 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    }));
    await assertWidths('Главная');
    await screenshot('dashboard');
+   await navigate('history');
+   assert.equal(await dock.getAttribute('data-running'),'');
+   await page.clock.setFixedTime(new Date('2026-11-18T12:00:01Z'));
+   await page.waitForFunction(()=>document.querySelector('#training-dock-time').textContent==='2:09');
+   assert(await page.locator('#history-view').isVisible());
    await dock.click();
    await timer.click();
    assert.equal(await timer.getAttribute('aria-pressed'),'false');

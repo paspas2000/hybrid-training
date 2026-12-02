@@ -71,7 +71,7 @@ const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', 
    await Hybrid.db.import([multi,same,old].map(workout=>Hybrid.model.validate(workout,true)),null,[],[]);
   });
   await page.reload();await ready();await nav.click();
-  const today=page.locator('[data-date="2026-11-18"]');
+  const today=page.locator('#history-days [data-date="2026-11-18"]');
   assert.equal(await today.getAttribute('aria-current'),'date');
   const signature=locator=>locator.locator('.history-spectrum-chip').evaluateAll(nodes=>nodes.map(node=>node.dataset.section));
   const card=id=>page.locator('.history-card[data-workout="'+id+'"]');
@@ -98,17 +98,30 @@ const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', 
   await page.locator('#history-prev').click();
   await today.click();
   assert.equal(await today.getAttribute('aria-pressed'),'true');
+  assert(await today.evaluate(node=>document.activeElement===node));
   assert.equal(await cards.count(),2);
   await page.locator('#history-month').click();
   assert.equal(await days.count(),7);
   await page.locator('#history-search').fill('переносы');
   assert.equal(await cards.count(),1);
   assert.equal(await card('multi').count(),1);
+  for(const name of ['today','stats','data','today']){
+   await page.locator('[data-view='+name+']').click();
+   await nav.click();
+   assert.equal(await today.getAttribute('aria-pressed'),'true');
+   assert.equal(await page.locator('#history-search').inputValue(),'переносы');
+   assert.equal(await cards.count(),1);
+  }
+  await page.locator('#history-next').click();
+  assert.equal(await days.first().getAttribute('data-date'),'2026-11-23');
+  await page.locator('#history-prev').click();
+  assert.equal(await days.first().getAttribute('data-date'),'2026-11-16');
   await page.locator('#history-block').selectOption('lower');
   assert.equal(await cards.count(),0);
   assert.match(await page.locator('.history-empty').innerText(),/условиям/);
   await page.locator('#history-reset').click();
   assert.equal(await cards.count(),3);
+  assert(await page.locator('#history-search').evaluate(node=>document.activeElement===node));
 
   const multi=card('multi');
   await multi.locator('summary').click();
@@ -145,13 +158,29 @@ const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', 
   await legacy.waitFor({state:'detached'});
   assert.equal(await cards.count(),2);
   await multi.locator('summary').click();
+  await today.click();
+  await page.locator('#history-search').fill('переносы');
+  await page.locator('#history-block').selectOption('capacity');
+  assert(await multi.evaluate(node=>node.open));
   await multi.getByRole('button',{name:'Редактировать',exact:true}).click();
   assert(await page.locator('#today-view').isVisible());
   await page.locator('#clear-draft').click();
   await page.waitForFunction(async()=>!(await Hybrid.db.read()).editing);
   await ready();
   await nav.click();
-  if(!await multi.evaluate(node=>node.open))await multi.locator('summary').click();
+  assert(await multi.evaluate(node=>node.open));
+  await multi.getByRole('button',{name:'Редактировать',exact:true}).click();
+  const sessionNote=page.locator('.session-note');
+  if(!await sessionNote.evaluate(node=>node.open))await sessionNote.locator('summary').click();
+  await page.locator('#workout-note').fill('Смена темпа после правки');
+  await page.locator('#finish').click();
+  await page.locator('#history-view').waitFor({state:'visible'});
+  assert.equal(await today.getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#history-search').inputValue(),'переносы');
+  assert.equal(await page.locator('#history-block').inputValue(),'capacity');
+  assert.equal(await cards.count(),1);
+  assert(await multi.evaluate(node=>node.open));
+  assert.match(await multi.locator('.history-content').innerText(),/Смена темпа после правки/);
   await multi.getByRole('button',{name:'Повторить тренировку',exact:true}).click();
   await page.waitForFunction(async()=>{
    const {draft,history}=await Hybrid.db.read();
@@ -159,7 +188,7 @@ const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', 
   });
   assert(await page.locator('#today-view').isVisible());
   assert.deepEqual(errors,[]);
-  console.log('PASS: Spectrum History calendar, filters, signatures, legacy detail, responsive actions and workout operations.');
+  console.log('PASS: Spectrum History calendar, filters, focus, repeated navigation, preserved expansion, legacy detail and workout operations.');
  }finally{
   if(browser)await browser.close();
   server.close();

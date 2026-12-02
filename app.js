@@ -1,7 +1,7 @@
 'use strict';
 (() => {
 const $=s=>document.querySelector(s), {sections,db,model}=Hybrid, {fields,keys,uid}=model;
-const { groupMembers, historyBlockId, historyFacts, lastMeasuredRecord } = Hybrid.historyFacts;
+const { groupMembers, historyBlockId } = Hybrid.historyFacts;
 const clone=x=>JSON.parse(JSON.stringify(x)), names=Object.fromEntries(fields.map(f=>[f[0],f]));
 const metricNames={
  successfulWeightKgMax:'Успешный вес',distanceMMax:'Максимальная дистанция',
@@ -772,246 +772,21 @@ function renderPicker(){
  const extra=entries.filter(e=>!Hybrid.catalogGroupsForExercise(e.id).length);if(extra.length){const box=el('details','','catalog-folder');box.append(el('summary','Свои и другие упражнения'));rows(extra,box);root.append(box)}
 }
 function addExercise(id,name){if(!ready||busy)return;if(pickerGroupId){const g=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!g)return;if(groupMembers(draft,g).some(m=>m.exercise.exerciseId===id)){toast('Уже в комплексе');return}}if(count(draft)>=100){toast('Максимум 100 упражнений.');return}ensureDraftOrder();const def=definition(id,name),record=makeRecord();if(def.bodyweight)record.bodyweightMode='self';const exercise={id:uid(),exerciseId:id,name,note:'',recording:Hybrid.recording.resolve(def),records:[record]};if(def.defaultVariant)exercise.variant=def.defaultVariant;if(exerciseSection(id).id==='anaerobic'&&Hybrid.catalogGroupsForExercise(id).some(group=>group.id==='repeated'))exercise.format='intervals';if(pickerGroupId){const group=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!group)return;exercise.groupId=group.id;if(group.entryMode==='rounds')record.circuitRound=circuitRounds.get(group.id)||1;group.order??=groupMembers(draft,group).map(item=>item.exercise.id);group.order.push(exercise.id)}else draft.order.push('e:'+exercise.id);draft.sections.find(s=>s.id===exerciseSection(id).id).exercises.push(exercise);compactState().selected=exercise.id;saveDraft();renderToday();if(pickerGroupId){renderPicker();$('#close-picker').textContent='Готово'}else $('#picker').close()}
-function sectionTitle(workout, section){
- return workout.legacyLayout==='four'&&section.id==='capacity'?'Работоспособность — старые записи':section.title;
+function showWorkoutTime(workout){
+ switchView('stats');
+ $('#stats-workout-panel').open=true;
+ $('#stats-workout').value=workout.id;
+ renderWorkoutStats();
+ $('#stats-workout').focus();
 }
 
-const historyFilter={date:'',anchor:'',month:false};
-const historyDayFormat=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',timeZone:'UTC'});
-const historyMonthFormat=new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric',timeZone:'UTC'});
-const historyDate=value=>new Date(value+'T00:00:00Z');
-const historyDateKey=value=>value.toISOString().slice(0,10);
-function shiftHistoryDay(value,days){
- const date=new Date(value);
- date.setUTCDate(date.getUTCDate()+days);
- return date;
-}
-function historyWeekStart(date){return shiftHistoryDay(date,-(date.getUTCDay()+6)%7)}
-function historySignature(blocks,compact=false){
- const signature=el('span','','history-spectrum'+(compact?' history-spectrum-compact':''));
- if(compact||!blocks.length)signature.setAttribute('aria-hidden','true');
- else{
-  signature.setAttribute('role','img');
-  signature.setAttribute('aria-label',blocks.map(section=>section.number+' · '+section.title).join(', '));
- }
- for(const section of blocks){
-  const chip=el('span',compact?'':section.number,'history-spectrum-chip');
-  chip.dataset.section=section.id;
-  chip.title=section.title;
-  signature.append(chip);
- }
- return signature;
-}
-function renderHistoryCalendar(days){
- const today=model.today(),anchor=historyDate(historyFilter.anchor||today);
- const month=historyFilter.month,first=new Date(anchor);
- if(month)first.setUTCDate(1);
- const start=historyWeekStart(first);
- const count=month?Math.ceil(((first.getUTCDay()+6)%7+new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate())/7)*7:7;
- const end=shiftHistoryDay(start,count-1);
- const weekStart=historyDayFormat.format(start)+(start.getUTCFullYear()!==end.getUTCFullYear()?' '+start.getUTCFullYear():'');
- $('#history-period').textContent=month?historyMonthFormat.format(anchor):weekStart+' – '+historyDayFormat.format(end)+' '+end.getUTCFullYear();
- const toggle=$('#history-month');
- toggle.textContent=month?'Неделя':'Месяц';
- toggle.setAttribute('aria-expanded',String(month));
- function changePeriod(direction){
-  const next=month?new Date(Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()+direction,1)):shiftHistoryDay(anchor,direction*7);
-  historyFilter.anchor=historyDateKey(next);
-  renderHistoryCalendar(days);
- }
- $('#history-prev').setAttribute('aria-label',month?'Предыдущий месяц':'Предыдущая неделя');
- $('#history-next').setAttribute('aria-label',month?'Следующий месяц':'Следующая неделя');
- $('#history-prev').onclick=()=>changePeriod(-1);
- $('#history-next').onclick=()=>changePeriod(1);
- toggle.onclick=()=>{
-  historyFilter.month=!month;
-  renderHistoryCalendar(days);
-  root.classList.add('calendar-reveal');
- };
- const root=$('#history-days');root.classList.remove('calendar-reveal');root.replaceChildren();
- root.dataset.month=String(month);
- for(let index=0;index<count;index++){
-  const date=shiftHistoryDay(start,index),key=historyDateKey(date);
-  const workouts=days.get(key)||[],ids=new Set(workouts.flatMap(item=>item.facts.blocks.map(section=>section.id)));
-  const blocks=sections.filter(section=>ids.has(section.id));
-  const select=btn(String(date.getUTCDate()),()=>{
-   historyFilter.date=key;
-   historyFilter.anchor=key;
-   renderHistory();
-   root.querySelector('[data-date="'+key+'"]')?.focus({preventScroll:true});
-  },'history-day',dateLabel(key)+(workouts.length?' · '+workouts.length+' '+plural(workouts.length,['тренировка','тренировки','тренировок']):'')+
-  (blocks.length?' · '+blocks.map(section=>section.title).join(', '):''));
-  select.dataset.date=key;
-  select.setAttribute('aria-pressed',String(historyFilter.date===key));
-  if(key===today)select.setAttribute('aria-current','date');
-  if(month&&date.getUTCMonth()!==anchor.getUTCMonth())select.classList.add('history-other-month');
-  if(workouts.length)select.append(historySignature(blocks,true));
-  root.append(select);
- }
-}
-function historyMetadata(record){
- return [
-  record.bodyweightMode&&bodyweightNames[record.bodyweightMode],
-  {warmup:'Разминка',technique:'Техника',working:'Рабочий'}[record.kind],
-  record.attempts?'Удачные: '+record.attempts.successful+' · неудачные: '+record.attempts.failed:'',
-  record.note
- ].filter(Boolean).join(' · ');
-}
-function historyWeightBasis(exercise,record){
- if(exercise.recording){
-  const key=Hybrid.recording.key(exercise,record);
-  if(key.startsWith('implement:')){
-   const count=exercise.recording.implements;
-   return 'на снаряд · '+count+' '+plural(count,['снаряд','снаряда','снарядов']);
-  }
-  if(key==='plates')return 'добавленные блины';
-  if(key==='total')return 'общий вес';
- }
- return basisNames[record.weightBasis]||'база веса не указана';
-}
-function historyExercise(exercise,circuit=false){
- const item=el('div','','history-item');
- const label=[exercise.name,exercise.variant,Hybrid.formatLabels[exercise.format],exercise.rpe?'RPE '+exercise.rpe:''].filter(Boolean).join(' · ');
- item.append(el('strong',label));
- if(exercise.recording?.weight==='implement'&&exercise.records.some(record=>record.weightKg!=null)){
-  item.append(el('p',historyWeightBasis(exercise,exercise.records[0]),'history-weight-basis'));
- }
- item.append(renderRecordTable(exercise,{fields:[],distanceUnit:'m'},exercise.records,circuit,true));
- exercise.records.forEach((record,index)=>{
-  const extra=historyMetadata(record);
-  if(extra)item.append(el('p',(circuit?'Круг '+(record.circuitRound||1):String(index+1))+'. '+extra,'muted note-text'));
- });
- if(exercise.note)item.append(el('p',exercise.note,'muted note-text'));
- return item;
-}
-function historyBody(workout,facts){
- const body=el('div','','history-content');
- const legacyStrength=facts.measured.get('strength'),legacyCapacity=facts.measured.get('capacity');
- if(legacyStrength!==undefined)body.append(el('p','Сила — прежний общий блок: '+model.formatDuration(legacyStrength),'muted'));
- const combined=workout.legacyLayout==='four'||workout.legacyBlockLayout;
- if(combined&&legacyCapacity!==undefined)body.append(el('p','Работоспособность — прежний общий блок: '+model.formatDuration(legacyCapacity),'muted'));
- const buckets=new Map();
- function append(id,node){
-  if(!buckets.has(id))buckets.set(id,[]);
-  buckets.get(id).push(node);
- }
- for(const flow of flowItems(workout)){
-  if(flow.type==='exercise'){
-   const id=historyBlockId(workout,flow.section.id,flow.exercise)||flow.section.id;
-   append(id,historyExercise(flow.exercise));
-   continue;
-  }
-  const group=flow.group,members=groupMembers(workout,group);
-  const grouped=el('section','','history-group');
-  grouped.append(el('h3','Комплекс «'+group.name+'»'+(group.rounds?' · '+group.rounds+' '+plural(group.rounds,['круг','круга','кругов']):'')+
-   (group.restSec!==undefined?' · отдых '+fmt(group.restSec)+' сек':'')));
-  if(group.note)grouped.append(el('p',group.note,'muted note-text'));
-  const outcome=groupResultText(group);
-  if(outcome)grouped.append(el('p',outcome,'muted note-text'));
-  const source=group.sectionId||members[0]?.section.id;
-  const groupBlock=historyBlockId(workout,source)||source;
-  for(const {exercise,section} of members){
-   const item=historyExercise(exercise,group.entryMode==='rounds');
-   const id=historyBlockId(workout,section.id,exercise)||section.id;
-   item.dataset.section=id;
-   if(id!==groupBlock)item.append(el('p',sectionTitle(workout,sectionDefinition(id)),'muted'));
-   grouped.append(item);
-  }
-  append(groupBlock,grouped);
- }
- for(const section of [...sections,...Hybrid.legacySections]){
-  const id=section.id,time=id==='strength'||id==='capacity'&&combined?undefined:facts.measured.get(id);
-  const effort=workout.sectionRpe?.[id];
-  const items=buckets.get(id);
-  if(!items&&time===undefined&&!effort)continue;
-  const box=el('section','','history-block');
-  box.dataset.section=id;
-  const title=items&&id==='capacity'&&combined?sectionTitle(workout,section):section.title;
-  box.append(el('h3',[title,time===undefined?'':model.formatDuration(time),effort?'RPE '+effort:''].filter(Boolean).join(' · '),'history-section'));
-  box.append(...(items||[]));body.append(box);
- }
- body.append(...(buckets.get(undefined)||[]));
- if(workout.sessionRpe)body.append(el('p','RPE тренировки: '+workout.sessionRpe,'muted'));
- if(workout.note)body.append(el('p',workout.note,'note-text'));
- return body;
-}
-function historyHighlights(workout){
- const root=el('span','','history-highlights');
- for(const exercise of workout.sections.flatMap(section=>section.exercises)){
-  const record=lastMeasuredRecord(exercise);
-  if(!record)continue;
-  const stats=[];
-  for(const key of ['weightKg','addedWeightKg','reps','durationSec','distanceM','rounds']){
-   const value=record[key];
-   if(value==null||value===''||!Number.isFinite(Number(value)))continue;
-   if(key==='durationSec'){stats.push(model.formatDuration(value));continue}
-   const inKm=key==='distanceM'&&exercise.recording?.distanceUnit==='km';
-   const unit={weightKg:'кг',addedWeightKg:'кг доп.',reps:'повт.',distanceM:inKm?'км':'м',rounds:'кр.'}[key];
-   stats.push(fmt(Number(value)/(inKm?1000:1))+' '+unit);
-  }
-  const item=el('span','','history-highlight');
-  const basis=record.weightKg!=null&&record.weightKg!==''?historyWeightBasis(exercise,record):'';
-  const context=[exercise.name,basis].filter(Boolean).join(' · ');
-  item.append(el('strong',stats.join(' · ')),el('span',context));
-  root.append(item);
-  if(root.children.length===2)break;
- }
- return root;
-}
-function renderHistory(){
- const search=$('#history-search'),block=$('#history-block'),reset=$('#history-reset');
- if(block.options.length===1)for(const section of sections)block.add(new Option(section.number+' · '+section.title,section.id));
- search.oninput=renderHistory;
- block.onchange=renderHistory;
- reset.onclick=()=>{historyFilter.date='';search.value='';block.value='';renderHistory();search.focus({preventScroll:true})};
- const all=sorted().map(workout=>({workout,facts:historyFacts(workout)}));
- const days=new Map();
- for(const item of all){
-  const date=item.workout.date;
-  if(!days.has(date))days.set(date,[]);
-  days.get(date).push(item);
- }
- renderHistoryCalendar(days);
- const query=search.value.trim().toLocaleLowerCase('ru-RU');
- const filtered=all.filter(({workout:w,facts})=>{
-  if(historyFilter.date&&w.date!==historyFilter.date||block.value&&!facts.blocks.some(section=>section.id===block.value))return false;
-  if(!query)return true;
-  return [w.date,dateLabel(w.date),w.note,...w.sections.flatMap(section=>section.exercises.flatMap(exercise=>
-   [exercise.name,exercise.variant,exercise.note,...exercise.records.map(record=>record.note)])),
-   ...(w.groups||[]).flatMap(group=>[group.name,group.note])].join(' ').toLocaleLowerCase('ru-RU').includes(query);
- });
- reset.hidden=!(historyFilter.date||query||block.value);
- const summary=$('#history-summary'),n=filtered.length;
- summary.textContent=(historyFilter.date?dateLabel(historyFilter.date)+' · ':'')+n+' '+plural(n,['тренировка','тренировки','тренировок']);
- const root=$('#history-list');
- const expanded=new Set([...root.querySelectorAll('.history-card[open]')].map(card=>card.dataset.workout));
- root.replaceChildren();
- if(!n){root.append(el('p',all.length?'Нет тренировок по выбранным условиям.':'Здесь появятся завершённые тренировки.','history-empty'));return}
- for(const {workout:w,facts} of filtered){
-  const card=el('details','','history-card'),head=el('summary');
-  card.dataset.workout=w.id;card.open=expanded.has(w.id);
-  const date=el('time',dateLabel(w.date),'history-date');date.dateTime=w.date;
-  head.append(date,historySignature(facts.blocks));
-  const details=count(w)+' '+plural(count(w),['упражнение','упражнения','упражнений']);
-  head.append(el('span',details+(facts.total===null?'':' · '+model.formatDuration(facts.total)),'history-meta'));
-  const highlights=historyHighlights(w);
-  if(highlights.children.length)head.append(highlights);
-  const body=historyBody(w,facts),actions=el('div','','history-actions'),secondary=el('div','','history-secondary');
-  secondary.hidden=true;
-  const more=btn('Действия',()=>{
-   secondary.hidden=!secondary.hidden;
-   more.setAttribute('aria-expanded',String(!secondary.hidden));
-  },'text-button history-more');
-  more.setAttribute('aria-expanded','false');
-  secondary.append(
-   btn('Время по блокам',()=>{switchView('stats');$('#stats-workout-panel').open=true;$('#stats-workout').value=w.id;renderWorkoutStats();$('#stats-workout').focus()},'text-button'),
-   btn('Удалить тренировку',()=>deleteWorkout(w),'text-button danger','Удалить тренировку за '+dateLabel(w.date))
-  );
-  actions.append(btn('Редактировать',()=>editWorkout(w),'secondary'),btn('Повторить тренировку',()=>repeatWorkout(w),'secondary'),more,secondary);
-  body.append(actions);
-  card.append(head,body);root.append(card);
- }
-}
+const historyView=Hybrid.historyView.create($('#history-view'),{
+ getWorkouts:sorted,
+ commands:{edit:editWorkout,repeat:repeatWorkout,remove:deleteWorkout,showTime:showWorkoutTime},
+ el,count,dateLabel,fmt,plural,basisNames,bodyweightNames,flowItems,groupResultText,sectionDefinition,
+ renderResults:(exercise,circuit)=>renderRecordTable(exercise,{fields:[],distanceUnit:'m'},exercise.records,circuit,true)
+});
+
 function makeFreshDraft(source){
  const copy=clone(source),groupIds=new Map(),exerciseIds=new Map();
  for(const group of copy.groups||[]){const old=group.id;group.id=uid();groupIds.set(old,group.id);if(group.rounds){group.plannedRounds=group.rounds;delete group.rounds}if(group.result){group.result.id=uid();group.result.pending=true}(group.roundResults||[]).forEach(round=>{round.id=uid();round.pending=true})}
@@ -1053,7 +828,7 @@ async function saveTemplate(){
 async function deleteWorkout(workout){
  if(!ready||busy||!confirm('Удалить тренировку за '+dateLabel(workout.date)+'? Это удалит её из истории и статистики. Вернуть можно только из ранее сохранённого JSON.'))return;
  setBusy(true);
- try{await enqueue(()=>db.deleteWorkout(workout.id));history=history.filter(w=>w.id!==workout.id);renderHistory();renderStats();toast('Тренировка удалена.')}catch(error){storageError(error);toast('Не удалось удалить тренировку.')}finally{setBusy(false)}
+ try{await enqueue(()=>db.deleteWorkout(workout.id));history=history.filter(w=>w.id!==workout.id);historyView.render();renderStats();toast('Тренировка удалена.')}catch(error){storageError(error);toast('Не удалось удалить тренировку.')}finally{setBusy(false)}
 }
 function editWorkout(workout){
  if(!ready||busy)return;
@@ -1632,7 +1407,7 @@ function renderWorkoutStats(){
 
 }
 function renderTimeStats(){const series=Hybrid.simpleStats.timeSeries(history,$('#time-period').value);chart($('#time-graph'),series.map(s=>({...s,color:blockColors[s.id],unit:'мин'})));const legend=$('#time-legend');legend.replaceChildren();series.forEach(s=>{const item=el('span',s.title);item.style.setProperty('--block-color',blockColors[s.id]);legend.append(item)});if(history.some(w=>w.legacyLayout||w.sectionTiming?.strength))legend.append(el('p','Прежние общие таймеры силы и смешанной работоспособности сохранены в истории и не включены в новые блоки.','chart-caption'))}
-function switchView(name){document.querySelectorAll('.view').forEach(e=>e.hidden=e.id!==name+'-view');document.querySelectorAll('[data-view]').forEach(b=>{const active=b.dataset.view===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});if(name==='history')renderHistory();if(name==='stats')renderStats();if(name==='data'){renderTemplates();renderLibrarySettings()};updateTrainingDock();syncEntryViewport();window.scrollTo(0,0)}
+function switchView(name){document.querySelectorAll('.view').forEach(e=>e.hidden=e.id!==name+'-view');document.querySelectorAll('[data-view]').forEach(b=>{const active=b.dataset.view===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});if(name==='history')historyView.render();if(name==='stats')renderStats();if(name==='data'){renderTemplates();renderLibrarySettings()};updateTrainingDock();syncEntryViewport();window.scrollTo(0,0)}
 function validateDefinition(d){
  if(!d||typeof d.id!=='string'||!d.id||d.id.length>150||typeof d.name!=='string'||!d.name.trim()||d.name.length>100||!Array.isArray(d.fields)||d.fields.some(k=>!keys.includes(k))||!['m','km'].includes(d.distanceUnit)||typeof d.volumeEnabled!=='boolean'||(d.bodyweight!==undefined&&typeof d.bodyweight!=='boolean')||(d.favorite!==undefined&&typeof d.favorite!=='boolean'))throw Error('Некорректная настройка упражнения.');
  const equipment=d.equipment??Hybrid.equipment[d.id]??'',allowed=new Set(Hybrid.equipmentLabels.map(([key])=>key));
@@ -1666,7 +1441,7 @@ async function exportData(){
  }).catch(storageError);
 }
 async function previewImport(ev){const file=ev.target.files[0];ev.target.value='';pendingImport=null;const box=$('#import-preview');box.replaceChildren();box.hidden=true;if(!file||!ready||busy)return;let backup;try{if(file.size>10*1024*1024)throw Error('Максимальный размер файла — 10 МБ.');backup=validateBackup(JSON.parse(await file.text()));await queue;const current=await db.read(),plan=planImport(backup,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});pendingImport=backup;box.append(el('p','Новых тренировок: '+plan.added.length+'. Исправлений: '+plan.replaced.length+'. Уже есть: '+plan.skipped+'. Шаблонов: '+backup.templates.length+'. '+(plan.draft?'Черновик восстановится.':backup.draft&&!empty(backup.draft)?'Черновик из файла не будет импортирован; текущий черновик сохранится.':'Текущий черновик сохранится.')+(backup.editing?' Несохранённая правка истории восстановится отдельно.':'')));if(plan.replaced.length){box.append(el('p','Будут заменены только указанные тренировки: '+plan.replaced.map(r=>dateLabel(r.after.date)).join(', ')+'. Остальная история сохранится.'))}const b=btn('Импортировать',applyImport,'primary');b.id='confirm-import';box.append(b)}catch(e){box.append(el('p',e instanceof SyntaxError?'Не удалось прочитать JSON.':e.message))}if(backup)appendRestoreActions(box,backup);box.hidden=false}
-async function applyImport(){if(!pendingImport||busy||!ready)return;setBusy(true);try{const plan=await enqueue(async()=>{const current=await db.read(),plan=planImport(pendingImport,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});await db.import(plan.added,plan.draft,plan.catalog,plan.templates,{editing:plan.editing,legacySnapshot:plan.legacySnapshot,backup:plan.backup,corrections:plan.replaced});const corrected=new Map(plan.replaced.map(r=>[r.after.id,r.after]));history=[...current.history.map(w=>corrected.get(w.id)||model.validate(w,true)),...plan.added];catalog=plan.catalog;templates=plan.templates;return plan});if(plan.draft){if(editingWorkoutId)editingOriginalDraft=clone(plan.draft);else draft=plan.draft;}if(plan.legacySnapshot)legacySnapshot=plan.legacySnapshot;if(plan.editing){if(!editingWorkoutId)editingOriginalDraft=clone(draft);editingWorkoutId=plan.editing.workoutId;editingBase=clone(plan.editing.base);draft=clone(plan.editing.workout)}pendingImport=null;$('#import-preview').hidden=true;renderToday();renderHistory();renderTemplates();storageOK();toast('Добавлено тренировок: '+plan.added.length+'.'+(plan.replaced.length?' Исправлено: '+plan.replaced.length+'.':''))}catch(e){toast(e.message)}finally{setBusy(false)}}
+async function applyImport(){if(!pendingImport||busy||!ready)return;setBusy(true);try{const plan=await enqueue(async()=>{const current=await db.read(),plan=planImport(pendingImport,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});await db.import(plan.added,plan.draft,plan.catalog,plan.templates,{editing:plan.editing,legacySnapshot:plan.legacySnapshot,backup:plan.backup,corrections:plan.replaced});const corrected=new Map(plan.replaced.map(r=>[r.after.id,r.after]));history=[...current.history.map(w=>corrected.get(w.id)||model.validate(w,true)),...plan.added];catalog=plan.catalog;templates=plan.templates;return plan});if(plan.draft){if(editingWorkoutId)editingOriginalDraft=clone(plan.draft);else draft=plan.draft;}if(plan.legacySnapshot)legacySnapshot=plan.legacySnapshot;if(plan.editing){if(!editingWorkoutId)editingOriginalDraft=clone(draft);editingWorkoutId=plan.editing.workoutId;editingBase=clone(plan.editing.base);draft=clone(plan.editing.workout)}pendingImport=null;$('#import-preview').hidden=true;renderToday();historyView.render();renderTemplates();storageOK();toast('Добавлено тренировок: '+plan.added.length+'.'+(plan.replaced.length?' Исправлено: '+plan.replaced.length+'.':''))}catch(e){toast(e.message)}finally{setBusy(false)}}
 function setupWorker(){if(!('serviceWorker'in navigator)){$('#connection').textContent='Офлайн недоступен';return}const state=()=>$('#connection').textContent=!navigator.onLine?(navigator.serviceWorker.controller?'Без сети · офлайн':'Без сети'):(navigator.serviceWorker.controller?'Офлайн готов':'Готовим офлайн…');navigator.serviceWorker.addEventListener('controllerchange',state);window.addEventListener('online',state);window.addEventListener('offline',state);navigator.serviceWorker.register('./service-worker.js').then(reg=>{const show=()=>{if(reg.waiting&&navigator.serviceWorker.controller){waitingWorker=reg.waiting;$('#update-banner').hidden=false}};show();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',show));state()}).catch(e=>{console.error(e);$('#connection').textContent='Офлайн недоступен'});$('#update-app').onclick=async()=>{if(!waitingWorker||busy||!ready)return;if(editingWorkoutId){toast('Сначала сохрани изменения истории или отмени редактирование.');return}setBusy(true);try{await enqueue(()=>db.draft(clone(draft)));navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});waitingWorker.postMessage({type:'SKIP_WAITING'})}catch(e){storageError(e);setBusy(false)}}}
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(b.dataset.view==='today'&&currentBlock){currentBlock=null;renderToday()}switchView(b.dataset.view)});$('#training-dock').onclick=()=>{currentBlock=$('#training-dock').dataset.section||null;switchView('today');renderToday();(currentBlock?$('#back-blocks'):$('#quick-blocks button'))?.focus({preventScroll:true})};$('#close-picker').onclick=()=>$('#picker').close();$('#exercise-search').oninput=renderPicker;
 Hybrid.equipmentLabels.forEach(([key,label])=>$('#equipment-filter').add(new Option(label,key)));$('#custom-equipment').add(new Option('Не указывать',''));Hybrid.equipmentLabels.filter(([key])=>key!=='all').forEach(([key,label])=>$('#custom-equipment').add(new Option(label,key)));$('#equipment-filter').onchange=renderPicker;
