@@ -274,6 +274,66 @@ async function repeatedRecovery(context) {
   assert((await copies(b)).some(copy => copy.value.draft.note === 'Новая правка A'));
 }
 
+async function legacyImportIdempotence(context) {
+  const page = await context.newPage();
+  await openApp(page);
+  await nav(page, 'data');
+  const item = {
+    sectionId: 'strength', exerciseId: 'squat', name: 'Приседания',
+    sets: '2', weight: '80', reps: '5', time: ''
+  };
+  const legacy = {
+    id: 'legacy-incomplete', date: '2026-11-01', completedAt: '2026-11-01T12:00:00Z',
+    items: [item, item, { ...item, id: 'supplied' }]
+  };
+  const backup = { app: 'hybrid-training', schemaVersion: 1, history: [legacy] };
+  const exercises = workout => workout.sections.find(section => section.id === 'strength').exercises;
+  const previewText = page.locator('#import-preview');
+
+  await importBackup(page, backup);
+  const first = await read(page);
+  assert.equal(first.history.length, 1);
+  const [a, b, supplied] = exercises(first.history[0]);
+  assert.equal(first.history[0].id, legacy.id);
+  assert.equal(a.exerciseId, b.exerciseId);
+  assert.notEqual(a.id, b.id);
+  assert.equal(new Set([a, b].flatMap(e => e.records.map(r => r.id))).size, 4);
+  assert.equal(supplied.id, 'supplied');
+  assert.equal(supplied.records[0].id, 'supplied:record:1');
+
+  await preview(page, backup);
+  assert.match(await previewText.textContent(), /Новых тренировок: 0\. Исправлений: 0\. Уже есть: 1\./);
+  await page.locator('#confirm-import').click();
+  await previewText.waitFor({ state: 'hidden' });
+  const repeated = await read(page);
+  assert.deepEqual(repeated.history, first.history);
+
+  const added = { ...legacy, id: 'must-not-be-added' };
+  const changed = { ...legacy, items: [{ ...item, weight: '82' }, ...legacy.items.slice(1)] };
+  await preview(page, { ...backup, history: [added, changed] });
+  assert.match(await previewText.textContent(), /одинаковым ID отличаются/);
+  assert.equal(await page.locator('#confirm-import').count(), 0);
+  assert.deepEqual(await read(page), repeated);
+
+  const earlierSource = { ...legacy, id: 'legacy-earlier', items: [item] };
+  const earlierStored = await page.evaluate(source => {
+    const workout = Hybrid.model.legacy(source, true);
+    const [exercise] = workout.sections.find(section => section.id === 'strength').exercises;
+    exercise.id = crypto.randomUUID();
+    exercise.records.forEach((record, index) => {
+      record.id = exercise.exerciseId + ':record:' + (index + 1);
+    });
+    return workout;
+  }, earlierSource);
+  await importBackup(page, { ...backup, schemaVersion: 8, history: [earlierStored] });
+  const beforeConflict = await read(page);
+  assert.equal(beforeConflict.history.length, 2);
+  await preview(page, { ...backup, history: [added, earlierSource] });
+  assert.match(await previewText.textContent(), /одинаковым ID отличаются/);
+  assert.equal(await page.locator('#confirm-import').count(), 0);
+  assert.deepEqual(await read(page), beforeConflict);
+}
+
 async function historyAndJSON(context) {
   const page = await context.newPage();
   page.on('dialog', dialog => dialog.accept());
@@ -582,7 +642,7 @@ async function recoveredProfile(context) {
 }
 
 const suites = {
-  versionLifecycle, startupMigration, repeatedRecovery, historyAndJSON, staleHistoryAndImport, storageFailure,
+  versionLifecycle, startupMigration, repeatedRecovery, legacyImportIdempotence, historyAndJSON, staleHistoryAndImport, storageFailure,
   pendingSavesAndCancel, staleExport, recoveredProfile
 };
 

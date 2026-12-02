@@ -209,15 +209,34 @@
     }
     return out;
   }
+  function legacyIdPrefix(scope, identity) {
+    // Keep derived IDs bounded even when the source ID is already 150 characters.
+    let hash = 0xcbf29ce484222325n;
+    for (let i = 0; i < identity.length; i++) {
+      hash = BigInt.asUintN(64, (hash ^ BigInt(identity.charCodeAt(i))) * 0x100000001b3n);
+    }
+    return 'legacy-v1:' + scope + ':' + hash.toString(16);
+  }
+
   function legacy(value, completed = false) {
     if (!value || !(validDate(value.date) || (!completed && value.date === '')) || !Array.isArray(value.items)) throw new Error('Некорректная старая тренировка.');
     const out = empty(); if(value.items.some(item=>item.sectionId==='strength'))out.sections.push({id:'strength',exercises:[]}); out.legacyLayout='four'; out.legacyBlockLayout = true; delete out.order; out.date = value.date || today(); out.note = str(value.note ?? '', 2000, 'Заметка');
-    for (const item of value.items) {
+    const workoutId = completed ? str(value.id, 150, 'id тренировки', true) : null;
+    const prefix = legacyIdPrefix(completed ? 'workout' : 'draft', workoutId ?? value.date);
+    const reservedIds = new Set(value.items.map(item => item.id).filter(Boolean));
+    for (const [position, item] of value.items.entries()) {
       const section = out.sections.find(s => s.id === item.sectionId);
       if (!section) throw new Error('Неизвестная секция старой тренировки.');
       const sets = item.sets === '' ? 1 : Number(item.sets);
       if (!Number.isInteger(sets) || sets < 0 || sets > 10000) throw new Error('Некорректные подходы старой тренировки.');
-      const base = { id: uid(), note: '' };
+      const positionKey = prefix + ':' + (position + 1);
+      let id = item.id;
+      if (!id) {
+        id = positionKey;
+        for (let suffix = 1; reservedIds.has(id); suffix++) id = positionKey + ':' + suffix;
+        reservedIds.add(id);
+      }
+      const base = { note: '' };
       if (item.weight !== '') base.weightKg = number(item.weight, 'weightKg', false);
       if (item.reps !== '') base.reps = number(item.reps, 'reps', false);
       const notes = [];
@@ -228,11 +247,13 @@
       }
       const hasBase = filled(base);
       if (sets > 500) notes.push(`В старой записи: ${sets} подходов; подробности сохранены в исходной копии`);
-      const records = hasBase ? Array.from({ length: Math.max(Math.min(sets, 500), 1) }, (_, index) => ({ ...base, id: `${item.id || item.exerciseId}:record:${index + 1}` })) : [];
+      const records = hasBase ? Array.from({ length: Math.max(Math.min(sets, 500), 1) }, (_, index) => ({
+        ...base, id: id + ':record:' + (index + 1)
+      })) : [];
       if (item.sets === '0') notes.push('В старой записи: 0 подходов');
-      section.exercises.push({ id: item.id || uid(), exerciseId: item.exerciseId, name: item.name, note: notes.join(' · '), records });
+      section.exercises.push({ id, exerciseId: item.exerciseId, name: item.name, note: notes.join(' · '), records });
     }
-    if (completed) { out.id = value.id; out.completedAt = value.completedAt; }
+    if (completed) { out.id = workoutId; out.completedAt = value.completedAt; }
     return validate(out, completed);
   }
   function template(value) {
