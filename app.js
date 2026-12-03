@@ -6,7 +6,7 @@ const {validateDefinition,validateEditing,validateBackup}=Hybrid.backup;
 const planImport=(backup,current)=>Hybrid.backup.planImport(backup,current,catalog,editingState());
 const clone=x=>JSON.parse(JSON.stringify(x)), names=Object.fromEntries(fields.map(f=>[f[0],f]));
 const rotationSwingId='kb-rotational-swing';
-let history=[],draft=model.empty(),catalog=[],templates=[],legacySnapshot,ready=false,busy=false,pickerSection,pickerGroupId,editingGroupId,groupSectionId,editingWorkoutId,editingOriginalDraft,editingBase,pendingImport,waitingWorker,queue=Promise.resolve(),toastTimer,undoAction;
+let history=[],draft=model.empty(),catalog=[],templates=[],legacySnapshot,ready=null,busy=false,pickerSection,pickerGroupId,editingGroupId,groupSectionId,editingWorkoutId,editingOriginalDraft,editingBase,pendingImport,waitingWorker,queue=Promise.resolve(),toastTimer,undoAction;
 let writeBlocked=false, conflictCopy=null, conflictId=null, conflictSaved=false, conflictDownloaded=false, conflictPersistence=Promise.resolve();
 let pendingDraftSaves=0;
 const collapsedExercises=new Set();let currentBlock=null;const circuitRounds=new Map();
@@ -64,14 +64,49 @@ function timeInput(record,onChange,label='Время, сек или мин:се�
 function confirmControl(record,label='Подтвердить выполнение'){
  const button=btn(record.pending?label:'Выполнено ✓',()=>{if(record.pending){const invalid=[...button.parentElement.querySelectorAll('input')].find(input=>!input.checkValidity());if(invalid){invalid.reportValidity();return}delete record.pending;record.marked=true;saveDraft();renderToday()}},'secondary small confirm-record');button.disabled=!record.pending;return button;
 }
-function deleteRecord(exercise,index){const removed=clone(exercise.records[index]),workout=draft;exercise.records.splice(index,1);saveDraft();renderToday();toast('Запись удалена. Вернуть можно в течение 10 секунд.',()=>{if(draft!==workout||!draft.sections.some(s=>s.exercises.includes(exercise))){toast('Отмена недоступна: тренировка или упражнение изменены.');return}if(exercise.records.length>=500){toast('Нельзя вернуть: достигнут предел записей.');return}exercise.records.splice(Math.min(index,exercise.records.length),0,removed);saveDraft();renderToday();toast('Запись восстановлена.')},10000)}
+function deleteRecord(exercise,index){
+ if(!ready||busy||writeBlocked)return;
+ const removed=clone(exercise.records[index]),workout=draft;
+ exercise.records.splice(index,1);saveDraft();renderToday();
+ toast('Запись удалена. Вернуть можно в течение 10 секунд.',async operationId=>{
+  if(!ready||busy||writeBlocked)return;
+  if(draft!==workout||!draft.sections.some(s=>s.exercises.includes(exercise))){toast('Отмена недоступна: тренировка или упражнение изменены.');return}
+  if(exercise.records.length>=500){toast('Нельзя вернуть: достигнут предел записей.');return}
+  exercise.records.splice(Math.min(index,exercise.records.length),0,removed);
+  const saving=saveDraft();
+  renderToday();
+  const saved=await saving;
+  if(saved&&undoAction?.id===operationId)toast('Запись восстановлена.');
+ },10000);
+}
 
-function toast(s,action=null,timeout=5000){clearTimeout(toastTimer);undoAction=action;$('#toast').replaceChildren(el('span',s));if(action)$('#toast').append(btn('Вернуть',()=>{const restore=undoAction;undoAction=null;clearTimeout(toastTimer);if(restore)restore()},'text-button undo-button'));$('#toast').hidden=false;toastTimer=setTimeout(()=>{undoAction=null;$('#toast').replaceChildren(el('span',action?'Отмена удаления больше недоступна.':s));toastTimer=setTimeout(()=>$('#toast').hidden=true,2000)},timeout)}
+function toast(message,action=null,timeout=5000){
+ clearTimeout(toastTimer);
+ const operation={id:Symbol(),action};
+ undoAction=operation;
+ const root=$('#toast');
+ root.replaceChildren(el('span',message));
+ if(action)root.append(btn('Вернуть',()=>{
+  if(!ready||busy||writeBlocked||undoAction!==operation)return;
+  const restore=operation.action;
+  operation.action=null;
+  clearTimeout(toastTimer);
+  if(restore)restore(operation.id);
+ },'text-button undo-button'));
+ root.hidden=false;
+ toastTimer=setTimeout(()=>{
+  if(undoAction!==operation)return;
+  operation.action=null;
+  root.replaceChildren(el('span',action?'Отмена удаления больше недоступна.':message));
+  toastTimer=setTimeout(()=>{if(undoAction===operation)root.hidden=true},2000);
+ },timeout);
+}
+
 function localBackup(){
  const exportedAt=new Date().toISOString();
- return Hybrid.backup.buildExport({history:clone(history),draft:clone(editingWorkoutId?editingOriginalDraft:draft),editing:editingState(),catalog:clone(catalog),templates:clone(templates),lastBackup:null,legacySnapshot:legacySnapshot?clone(legacySnapshot):legacySnapshot},exportedAt);
+ return Hybrid.backup.buildExport({history:clone(history),draft:clone(editingWorkoutId?editingOriginalDraft:draft),editing:editingState(),catalog:clone(catalog),templates:clone(templates),lastBackup:null,legacySnapshot:legacySnapshot!=null?clone(legacySnapshot):legacySnapshot},exportedAt);
 }
-function downloadBackup(data,label='hybrid-training-'){const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=label+model.today()+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+function downloadBackup(data,label='hybrid-training-',text=JSON.stringify(data,null,2)){const blob=new Blob([text],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=label+model.today()+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 function freezeEditing(value){document.querySelectorAll('main .view,.dock-shell,.data-link').forEach(node=>node.inert=value);const notice=$('#storage-error');if(value){const dialog=[...document.querySelectorAll('dialog[open]')].at(-1);if(dialog){dialog.prepend(notice);notice.dataset.inDialog='true';dialog.querySelectorAll('button:not(#storage-error button)').forEach(button=>{button.dataset.blockedDisabled=String(button.disabled);button.disabled=true});dialog.addEventListener('cancel',preventBlockedClose)}}else{document.querySelector('main').prepend(notice);delete notice.dataset.inDialog;document.querySelectorAll('dialog button[data-blocked-disabled]').forEach(button=>{button.disabled=button.dataset.blockedDisabled==='true';delete button.dataset.blockedDisabled});document.querySelectorAll('dialog').forEach(dialog=>dialog.removeEventListener('cancel',preventBlockedClose))}}
 function preventBlockedClose(event){if(writeBlocked)event.preventDefault()}
 function refreshAfterRecovery(){
@@ -89,34 +124,95 @@ function showStorageFailure(e){
  if(root.dataset.inDialog)root.append(el('p','Незавершённые поля открытой формы не входят в JSON. Скопируй их вручную перед закрытием формы или страницы.'));
  const status=el('p',conflictSaved?'Отдельная копия сохранена в браузере.':'Копия пока только в памяти страницы. Скачай её, чтобы сохранить.');status.id='conflict-status';root.append(status);
  root.append(btn('Скачать мои данные',()=>{downloadBackup(conflictCopy,'hybrid-training-conflict-');conflictDownloaded=true;status.textContent=conflictSaved?'Копия сохранена в браузере; файл подготовлен.':'Файл подготовлен. Убедись, что он сохранён.'},'secondary'));
- const restore=btn('Загрузить актуальные данные',async()=>{restore.disabled=true;try{await conflictPersistence;await queue;if(!conflictSaved&&!conflictDownloaded){status.textContent='Сначала скачай копию: сохранить её в браузере не удалось.';return}if(!confirm('Загрузить актуальные данные? Убедись, что скачанный файл сохранён, если копию не удалось сохранить в браузере.'))return;let data=await db.read();if(data.editing){const session=validateEditing(data.editing),rawBase=data.history.find(w=>w.id===session.workoutId),base=rawBase?model.validate(rawBase,true):null;if(JSON.stringify(base)!==JSON.stringify(session.base)){const exportedAt=new Date().toISOString();const preserved=Hybrid.backup.buildExport({history:clone(data.history),draft:clone(data.draft||model.empty()),editing:clone(data.editing),catalog:clone(data.catalog||[]),templates:clone(data.templates||[]),lastBackup:data.backup||null,legacySnapshot:data.legacySnapshot?clone(data.legacySnapshot):data.legacySnapshot},exportedAt);await db.saveConflict(uid(),preserved);db.adoptRevision(data.revision);await db.editing(null);data=await db.read()}}applyLoadedData(data);db.adoptRevision(data.revision);writeBlocked=false;conflictCopy=null;conflictId=null;freezeEditing(false);ready=true;storageOK();refreshAfterRecovery();await renderConflictCopies();}catch(error){status.textContent='Не удалось загрузить данные: '+error.message}finally{restore.disabled=false}},'secondary');root.append(restore);
+ const restore=btn('Загрузить актуальные данные',async()=>{
+  restore.disabled=true;
+  try {
+   await conflictPersistence;
+   await queue;
+   if(!conflictSaved&&!conflictDownloaded){status.textContent='Сначала скачай копию: сохранить её в браузере не удалось.';return}
+   if(!confirm('Загрузить актуальные данные? Убедись, что скачанный файл сохранён, если копию не удалось сохранить в браузере.'))return;
+   let data=await db.read();
+   if(!editableSnapshot(data))return;
+   if(data.editing){
+    const session=validateEditing(data.editing),rawBase=data.history.find(w=>w.id===session.workoutId);
+    const base=rawBase?model.validate(rawBase,true):null;
+    if(JSON.stringify(base)!==JSON.stringify(session.base)){
+     const exportedAt=new Date().toISOString();
+     const preserved=Hybrid.backup.buildExport({history:clone(data.history),draft:clone(data.draft||model.empty()),editing:clone(data.editing),catalog:clone(data.catalog||[]),templates:clone(data.templates||[]),lastBackup:data.backup||null,legacySnapshot:data.legacySnapshot!=null?clone(data.legacySnapshot):data.legacySnapshot},exportedAt);
+     await db.saveConflict(uid(),preserved);
+     applyLoadedData({...data,editing:null});
+     await db.editing(null,data.revision);
+     data=await db.read();
+    }
+   }
+   if(!adoptLoadedState(data))return;
+   writeBlocked=false;conflictCopy=null;conflictId=null;
+   freezeEditing(false);setBusy(false);storageOK();refreshAfterRecovery();
+   await renderConflictCopies();
+  } catch(error) {
+   if(ready)storageError(error);
+   status.textContent='Не удалось загрузить данные: '+error.message;
+  } finally {restore.disabled=false}
+ },'secondary');
+ root.append(restore);
  root.hidden=false;
 }
 async function persistConflict(){if(!conflictCopy||conflictSaved)return;try{await db.saveConflict(conflictId,conflictCopy);conflictSaved=true;const status=$('#conflict-status');if(status)status.textContent='Отдельная копия сохранена в браузере.'}catch(error){console.error(error)}}
-function storageError(e){console.error(e);if(!writeBlocked){writeBlocked=true;conflictSaved=false;conflictDownloaded=false;conflictId=null;conflictCopy=null;freezeEditing(true);if(ready){conflictId=uid();conflictCopy=localBackup();showStorageFailure(e);conflictPersistence=persistConflict()}else{const root=$('#storage-error');root.textContent='Не удалось открыть данные. Не очищай данные браузера; восстанови дневник из резервной копии или повтори попытку. '+(e.message||'');root.hidden=false}}$('#save-state').textContent='Не сохранено'}
-function storageOK(){if(writeBlocked)return;$('#storage-error').hidden=true;$('#save-state').textContent=pendingDraftSaves?'Сохраняю…':'Черновик сохранён'}
-function enqueue(fn){const task=queue.then(async()=>{if(writeBlocked)throw Object.assign(new Error('Запись остановлена до разрешения конфликта.'),{code:'WRITE_BLOCKED'});try{return await fn()}catch(error){storageError(error);throw error}});queue=task.catch(()=>{});return task}
-async function renderConflictCopies(){const root=$('#conflict-copies');if(!root)return;root.replaceChildren();try{const copies=await db.readConflicts();if(!copies.length)return;root.append(el('h3','Сохранённые конфликтные копии'));for(const copy of copies){const row=el('div');row.append(el('span',copy.value.exportedAt||'Копия'));row.append(btn('Скачать',()=>downloadBackup(copy.value,'hybrid-training-conflict-'),'secondary'));try{appendRestoreActions(row,validateBackup(copy.value))}catch(error){row.append(el('p','Эту копию можно скачать, но автоматически восстановить её не удалось.'))}row.append(btn('Удалить копию',async()=>{if(confirm('Удалить эту копию? Сначала убедись, что сохранил её в файл.')){await db.deleteConflict(copy.id);await renderConflictCopies()}},'text-button'));root.append(row)}}catch(error){console.error(error);root.append(el('p','Не удалось прочитать сохранённые конфликтные копии.'))}}
+function storageError(error,preserveLocal=!!ready){
+ if(error.code==='WRITE_BLOCKED')return;
+ console.error(error);
+ ready=null;
+ if(!writeBlocked){
+  writeBlocked=true;
+  freezeEditing(true);
+  conflictSaved=false;conflictDownloaded=false;conflictId=null;conflictCopy=null;
+  if(preserveLocal){
+   conflictId=uid();conflictCopy=localBackup();showStorageFailure(error);
+   conflictPersistence=persistConflict();
+  }else{
+   const root=$('#storage-error');
+   root.textContent='Не удалось открыть данные. '+(error.message||'');
+   const retry=el('a','Загрузить актуальные данные');retry.href='./index.html';
+   root.append(' ',retry);root.hidden=false;
+  }
+ }
+ setBusy(false);
+ $('#save-state').textContent='Не сохранено';
+}
+function failedStorageRead(error){storageError(error);throw error}
+function storageOK(){if(!ready)return;$('#storage-error').hidden=true;$('#save-state').textContent=pendingDraftSaves?'Сохраняю…':'Черновик сохранён'}
+// Each applied snapshot owns its queued writes. A later load revokes them.
+function enqueue(fn){
+ const owner=ready;
+ const task=queue.then(async()=>{
+  if(!owner||owner!==ready)throw Object.assign(new Error('Запись остановлена до загрузки актуальных данных.'),{code:'WRITE_BLOCKED'});
+  try{return await fn()}
+  catch(error){if(error.code!=='RESTORE_OCCUPIED')storageError(error);throw error}
+ });
+ queue=task.catch(()=>{});
+ return task;
+}
+async function renderConflictCopies(){const root=$('#conflict-copies');if(!root)return;root.replaceChildren();try{const copies=await db.readConflicts();if(!copies.length)return;root.append(el('h3','Сохранённые конфликтные копии'));for(const copy of copies){const row=el('div');row.append(el('span',copy.value.exportedAt||'Копия'));row.append(btn('Скачать',()=>downloadBackup(copy.value,'hybrid-training-conflict-'),'secondary'));try{appendRestoreActions(row,validateBackup(copy.value))}catch(error){row.append(el('p','Эту копию можно скачать, но автоматически восстановить её не удалось.'))}row.append(btn('Удалить копию',async()=>{if(ready&&!busy&&confirm('Удалить эту копию? Сначала убедись, что сохранил её в файл.')){await enqueue(()=>db.deleteConflict(copy.id));await renderConflictCopies()}},'text-button'));root.append(row)}}catch(error){storageError(error);root.append(el('p','Не удалось прочитать сохранённые конфликтные копии.'))}}
 function appendRestoreActions(root,backup){if(backup.draft&&!empty(backup.draft))root.append(btn('Восстановить черновик из копии',()=>restoreBackupDraft(backup.draft),'secondary'));if(backup.editing)root.append(btn('Восстановить правку истории как черновик',()=>restoreBackupDraft(backup.editing.workout),'secondary'))}
 async function restoreBackupDraft(source){if(!ready||busy||writeBlocked)return;if(editingWorkoutId){toast('Сначала сохрани или отмени текущее редактирование истории.');return}if(!confirm('Восстановить выбранную запись как текущий черновик? Текущий черновик будет сохранён отдельной копией в браузере. История не изменится.'))return;let next;try{next=model.validate(clone(source),false,true)}catch(error){toast('Невозможно восстановить черновик: '+error.message);return}setBusy(true);try{await enqueue(async()=>{await db.saveConflict(uid(),localBackup());await db.draft(next)});draft=next;renderToday();switchView('today');storageOK();toast('Черновик восстановлен. Предыдущий сохранён отдельной копией.');await renderConflictCopies()}catch(error){storageError(error)}finally{setBusy(false)}}
-function applyLoadedData(data){const nextHistory=data.history.map(w=>model.validate(w,true)),nextDraft=data.draft?model.validate(data.draft,false,true):model.empty(),nextCatalog=Array.isArray(data.catalog)?data.catalog.map(validateDefinition):[],nextTemplates=Array.isArray(data.templates)?data.templates.map(model.template):[];let session;if(data.editing){session=validateEditing(data.editing);const base=nextHistory.find(w=>w.id===session.workoutId);if(JSON.stringify(base)!==JSON.stringify(session.base))throw Error('Конфликт сохранённой правки истории.')}history=nextHistory;draft=session?session.workout:nextDraft;catalog=nextCatalog;templates=nextTemplates;legacySnapshot=data.legacySnapshot;editingWorkoutId=session?.workoutId;editingOriginalDraft=session?clone(nextDraft):undefined;editingBase=session?.base}
+function applyLoadedData(data){const nextHistory=data.history.map(w=>model.validate(w,true)),nextDraft=data.draft?model.validate(data.draft,false,true):model.empty(),nextCatalog=(data.catalog??[]).map(validateDefinition),nextTemplates=(data.templates??[]).map(model.template);let session;if(data.editing){session=validateEditing(data.editing);const base=nextHistory.find(w=>w.id===session.workoutId);if(JSON.stringify(base)!==JSON.stringify(session.base))throw Error('Конфликт сохранённой правки истории.')}history=nextHistory;draft=session?session.workout:nextDraft;catalog=nextCatalog;templates=nextTemplates;legacySnapshot=data.legacySnapshot;editingWorkoutId=session?.workoutId;editingOriginalDraft=session?clone(nextDraft):undefined;editingBase=session?.base}
 function editingState(){return editingWorkoutId?{workoutId:editingWorkoutId,base:clone(editingBase),workout:clone(draft)}:null}
 function saveDraft(){
- if(!ready)return;
- if(editingWorkoutId){$('#save-state').textContent='Редактирование истории';const snapshot=editingState();enqueue(()=>db.editing(snapshot)).catch(storageError);return}
+ if(!ready||busy||writeBlocked)return Promise.resolve(false);
+ if(editingWorkoutId){$('#save-state').textContent='Редактирование истории';const snapshot=editingState();return enqueue(()=>db.editing(snapshot)).then(()=>true,error=>{storageError(error);return false})}
  const snapshot=clone(draft);
  pendingDraftSaves++;
  $('#save-state').textContent='Сохраняю…';
- enqueue(()=>db.draft(snapshot)).then(
-  ()=>{pendingDraftSaves--;storageOK()},
-  error=>{pendingDraftSaves--;storageError(error)}
+ return enqueue(()=>db.draft(snapshot)).then(
+  ()=>{pendingDraftSaves--;storageOK();return true},
+  error=>{pendingDraftSaves--;storageError(error);return false}
  );
 }
-function saveCatalog(){const snapshot=clone(catalog);enqueue(()=>db.catalog(snapshot)).catch(storageError)}
-function saveTemplates(){const snapshot=clone(templates);enqueue(()=>db.templates(snapshot)).catch(storageError)}
+function saveCatalog(){if(!ready)return;const snapshot=clone(catalog);enqueue(()=>db.catalog(snapshot)).catch(storageError)}
+function saveTemplates(){if(!ready)return;const snapshot=clone(templates);enqueue(()=>db.templates(snapshot)).catch(storageError)}
 function plural(n,words){return words[n%10===1&&n%100!==11?0:n%10>=2&&n%10<=4&&(n%100<12||n%100>14)?1:2]}
 function updateTotal(){const n=count(draft),editing=!!editingWorkoutId;$('#exercise-total').textContent=n+' '+plural(n,['упражнение','упражнения','упражнений']);$('#finish').disabled=!ready||busy||(!n&&!(draft.groups||[]).length&&!Hybrid.timing.has(draft));$('#finish').textContent=editing?'Сохранить изменения':'Завершить';$('#clear-draft').textContent=editing?'Отменить редактирование':'Очистить черновик';$('#clear-draft').disabled=!ready||busy||(editing?false:empty(draft))}
-function setBusy(v){busy=v;if(v)$('#training-dock').disabled=true;if(v)document.querySelectorAll('#today-view input,#today-view textarea,#today-view select,#today-view button,#data-view button,#import-file,#confirm-import').forEach(e=>e.disabled=true);else{document.querySelectorAll('#today-view button,#data-view button,#confirm-import').forEach(e=>e.disabled=false);renderToday();renderTemplates();$('#workout-date').disabled=!ready;$('#workout-note').disabled=!ready;$('#import-file').disabled=!ready}updateTotal()}
+function setBusy(v){busy=v;const locked=v||!ready;document.querySelectorAll('main .view,.dock-shell,.data-link').forEach(node=>node.inert=locked);if(locked)$('#training-dock').disabled=true;if(locked)document.querySelectorAll('#today-view input,#today-view textarea,#today-view select,#today-view button,#data-view button,#import-file,#confirm-import').forEach(e=>e.disabled=true);else{document.querySelectorAll('#today-view button,#data-view button,#confirm-import').forEach(e=>e.disabled=false);renderToday();renderTemplates();$('#workout-date').disabled=!ready;$('#workout-note').disabled=!ready;$('#import-file').disabled=!ready}updateTotal()}
 function definition(id,name){let d=catalog.find(x=>x.id===id);if(!d){d={id,name,sectionId:null,fields:Hybrid.presets[id]||['weightKg','reps'],distanceUnit:'m',volumeEnabled:false,bodyweight:Hybrid.bodyweightIds.includes(id),equipment:Hybrid.equipment[id]||'',favorite:false,variants:[]};catalog.push(d);saveCatalog()}return d}
 function visible(d){return d.fields.filter(k=>keys.includes(k))}
 function makeRecord(source){const r={id:uid(),note:source?.note||''};keys.forEach(k=>{if(source?.[k]!==undefined&&source[k]!=='')r[k]=source[k]});for(const key of ['weightBasis','bodyweightMode','sets'])if(source?.[key])r[key]=source[key];return r}
@@ -265,7 +361,7 @@ function renderCircuit(card,group,members){
   if(!confirm('Удалить круг '+current+'?'+(affected.length?' Незаписанные значения в затронутых кругах будут сброшены.':'')))return;
   for(const key of affected)edits.delete(key);
   members.forEach(({exercise:e})=>{e.records=e.records.filter(r=>(r.circuitRound||1)!==current);e.records.forEach(r=>{if(r.circuitRound>current)r.circuitRound--})});const after=members.map(({exercise:e})=>JSON.stringify(e.records));circuitRounds.delete(group.id);saveDraft();renderToday();
-  toast('Круг удалён.',()=>{if(draft!==workout||snapshot.some(({e},i)=>!draftExercises().some(item=>item.exercise===e)||JSON.stringify(e.records)!==after[i])){toast('Круг уже изменён, отмена недоступна.');return;}for(const {e,records} of snapshot)e.records=records;saveDraft();renderToday()},10000);
+  toast('Круг удалён.',async()=>{if(!ready||busy||writeBlocked)return;if(draft!==workout||snapshot.some(({e},i)=>!draftExercises().some(item=>item.exercise===e)||JSON.stringify(e.records)!==after[i])){toast('Круг уже изменён, отмена недоступна.');return;}for(const {e,records} of snapshot)e.records=records;const saving=saveDraft();renderToday();await saving},10000);
  },'icon-button','Удалить круг'));
  card.append(toolbar);
  for(const {exercise:e,section,index} of members){
@@ -839,10 +935,191 @@ async function cancelWorkoutEdit(){
 function switchView(name){document.querySelectorAll('.view').forEach(e=>e.hidden=e.id!==name+'-view');document.querySelectorAll('[data-view]').forEach(b=>{const active=b.dataset.view===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});if(name==='history')historyView.render();if(name==='stats')statsView.render();if(name==='data'){renderTemplates();renderLibrarySettings()};updateTrainingDock();syncEntryViewport();window.scrollTo(0,0)}
 
 async function finish(){if(!ready||busy||(!count(draft)&&!(draft.groups||[]).length&&!Hybrid.timing.has(draft)))return;const invalid=[...document.querySelectorAll('#today-view input')].find(e=>!e.closest('.pending-record,#compact-entry')&&!e.checkValidity());if(invalid){invalid.reportValidity();return}if(compactEntries.get(draft)?.edits.size&&!confirm('В панели быстрого ввода есть незаписанные значения. Завершить тренировку без них?'))return;const editingId=editingWorkoutId;const pending=model.pendingCount(draft),actual=Hybrid.timing.stopAll(model.actualize(draft));if(pending){const actualRecords=actual.sections.reduce((n,s)=>n+s.exercises.reduce((m,e)=>m+e.records.filter(model.isActual).length,0),0),groupResults=(actual.groups||[]).some(g=>g.rounds||g.result&&model.isActual(g.result)||g.roundResults?.some(model.isActual));if(!actualRecords&&!groupResults&&!Hybrid.timing.has(actual)){toast('Нет выполненных записей. Подтверди выполненное или продолжи позже; заготовки сохранены.');return}if(!confirm('Сохранить выполненные записи: '+actualRecords+'? Неподтверждённых заготовок: '+pending+'. Они не войдут в историю.'))return}let workout;try{workout=model.validate({...actual,id:editingId||uid(),completedAt:editingId?draft.completedAt:new Date().toISOString()},true)}catch(e){toast(e.message);return}if(!workout.sections.some(s=>s.exercises.some(e=>e.records.length||e.note.trim()))&&!(workout.groups||[]).some(g=>g.rounds||g.result||g.roundResults?.length)&&!Hybrid.timing.has(workout)&&!workout.note.trim()){toast('Добавь результат или заметку.');return}setBusy(true);try{if(editingId){await enqueue(()=>db.updateWorkout(workout));history=history.map(item=>item.id===editingId?workout:item);draft=editingOriginalDraft?clone(editingOriginalDraft):model.empty();editingWorkoutId=undefined;editingOriginalDraft=undefined;editingBase=undefined;toast('Тренировка обновлена.')}else{await enqueue(()=>db.finish(workout));history.push(workout);draft=model.empty();toast('Тренировка сохранена.');$('#toast').firstChild.classList.add('toast-completion')}renderToday();storageOK();switchView('history')}catch(e){storageError(e)}finally{setBusy(false)}}
+const fullBackup=Hybrid.fullBackup;
+let upgradeCandidate;
+function editableSnapshot(data) {
+ if(!db.version())throw Error('Соединение с хранилищем закрыто.');
+ if(!Number.isSafeInteger(data.revision)||data.revision<0)throw Error('Некорректная ревизия хранилища.');
+ if(!hasV3Workouts(data))return true;
+ ready=null;
+ writeBlocked=true;
+ freezeEditing(true);
+ const notice=$('#storage-error');
+ notice.replaceChildren(el('p','Эта версия интерфейса не редактирует тренировки модели v3.'));
+ const link=el('a','Открыть режим восстановления');link.href='./recovery.html';notice.append(link);notice.hidden=false;
+ return false;
+}
+function adoptLoadedState(data) {
+ ready=null;
+ if(!editableSnapshot(data))return false;
+ let session;
+ if(data.editing){
+  session=validateEditing(data.editing);
+  const base=data.history.find(workout=>workout.id===session.workoutId);
+  if(JSON.stringify(base?model.validate(base,true):null)!==JSON.stringify(session.base)){
+   applyLoadedData({...data,editing:null});
+   editingOriginalDraft=clone(draft);
+   editingWorkoutId=session.workoutId;editingBase=session.base;draft=session.workout;
+   storageError(Object.assign(new Error('Сохранённая правка истории основана на другой версии тренировки.'),{code:'REVISION_CONFLICT'}),true);
+   return false;
+  }
+ }
+ applyLoadedData(data);
+ db.adoptRevision(data.revision);
+ ready=Symbol();
+ return true;
+}
+function hasV3Workouts(data) {
+ return [...data.history,data.draft,data.editing?.base,data.editing?.workout,...(data.templates||[]).map(t=>t.workout)]
+  .some(workout=>workout?.schemaVersion===3);
+}
+function reflectUpgrade() {
+ const panel=$('#storage-upgrade');
+ panel.hidden=db.version()===3;
+ $('#apply-storage-upgrade').disabled=!ready||busy||!upgradeCandidate?.verified;
+}
+function upgradeAllowed() {
+ if (!ready || busy || writeBlocked || db.version()!==2) return false;
+ if (editingWorkoutId || Hybrid.timing.active(draft)) {
+  $('#storage-upgrade-status').textContent='Заверши редактирование и поставь активный блок на паузу.';
+  return false;
+ }
+ return true;
+}
+async function prepareStorageUpgrade() {
+ if (!upgradeAllowed()) return;
+ upgradeCandidate=undefined;
+ reflectUpgrade();
+ setBusy(true);
+ try {
+  await queue;
+  if (writeBlocked) throw Error('Разреши конфликт хранения перед обновлением.');
+  const snapshot=await db.snapshot().catch(failedStorageRead);
+  if (snapshot.editing || snapshot.draft && Hybrid.timing.active(snapshot.draft)) throw Error('Сначала сохрани правку и останови активный блок.');
+  const data=fullBackup.build(snapshot,new Date().toISOString());
+  upgradeCandidate={data, fingerprint:fullBackup.fingerprint(snapshot), text:fullBackup.serialize(data), verified:false};
+  downloadBackup(data,'hybrid-training-before-upgrade-',upgradeCandidate.text);
+  $('#storage-upgrade-status').textContent='Выбери только что сохранённый файл для проверки.';
+ } catch(error) {
+  $('#storage-upgrade-status').textContent=error.message;
+ } finally {
+  setBusy(false);
+  reflectUpgrade();
+ }
+}
+async function verifyStorageBackup(event) {
+ const file=event.target.files[0];
+ event.target.value='';
+ const candidate=upgradeCandidate;
+ if (!candidate || !file || !upgradeAllowed()) return;
+ candidate.verified=false;
+ reflectUpgrade();
+ try {
+  if(file.size>fullBackup.maxBytes) throw Error('Полный снимок превышает 50 МБ.');
+  const data=fullBackup.parse(await file.text());
+  if(candidate!==upgradeCandidate) return;
+  if(JSON.stringify(data)!==candidate.text) throw Error('Файл отличается от подготовленного снимка.');
+  candidate.verified=true;
+  $('#storage-upgrade-status').textContent='Копия проверена. Можно обновить хранилище.';
+ } catch(error) {
+  $('#storage-upgrade-status').textContent=error.message;
+ }
+ reflectUpgrade();
+}
+function offlineRecoveryReady() {
+ const worker=navigator.serviceWorker?.controller;
+ if(!worker)return Promise.resolve(false);
+ return new Promise(resolve=>{
+  const channel=new MessageChannel();
+  const finish=value=>{clearTimeout(timer);channel.port1.close();resolve(value)};
+  const timer=setTimeout(()=>finish(false),3000);
+  channel.port1.onmessage=event=>finish(event.data===true);
+  try{worker.postMessage({type:'RECOVERY_READY'},[channel.port2])}catch{finish(false)}
+ });
+}
+async function applyStorageUpgrade() {
+ if (!upgradeAllowed() || !upgradeCandidate?.verified ||
+   !confirm('Обновить хранилище? Для отката понадобится совместимая сборка восстановления.')) return;
+ const candidate=upgradeCandidate;
+ upgradeCandidate=undefined;
+ setBusy(true);
+ try {
+  await queue;
+  if (writeBlocked) throw Error('Разреши конфликт хранения перед обновлением.');
+  if(!await offlineRecoveryReady()) throw Error('Офлайн-копия режима восстановления недоступна. Обнови страницу после установки приложения.');
+  // The migration transaction compares against the exact saved snapshot, including archives.
+  if(!ready)throw Error('Запись остановлена.');
+  ready=null;
+  await db.upgrade(candidate.fingerprint);
+  const state=await db.read();
+  if(!adoptLoadedState(state))return;
+  historyView.render();
+  renderTemplates();
+  toast('Хранилище обновлено.');
+ } catch(error) {
+  if (error.code==='UPGRADE_BLOCKED') {
+   storageError(error);
+  } else if (!db.version()&&!writeBlocked) {
+   try {
+    await db.open();
+    const data=await db.read();
+    if(!adoptLoadedState(data))return;
+   } catch(openError) { storageError(openError); }
+  } else if(!ready){storageError(error)}
+  $('#storage-upgrade-status').textContent=error.message;
+ } finally {
+  setBusy(false);
+  reflectUpgrade();
+ }
+}
+$('#prepare-storage-upgrade').onclick=prepareStorageUpgrade;
+$('#verify-storage-backup').onchange=verifyStorageBackup;
+$('#apply-storage-upgrade').onclick=applyStorageUpgrade;
+
+async function exportFull() {
+ try {
+  const snapshot=await db.snapshot().catch(failedStorageRead);
+  const data=fullBackup.build(snapshot,new Date().toISOString());
+  downloadBackup(data,'hybrid-training-',fullBackup.serialize(data));
+  $('#backup-info').textContent='Полный снимок подготовлен. Он включает заметки и конфликтные копии.';
+  enqueue(async()=>{try{await db.backup(data.exportedAt)}catch(error){if(error.code!=='REVISION_CONFLICT')throw error}}).catch(storageError);
+ } catch(error) {
+  $('#backup-info').textContent=error.message;
+ }
+}
+async function restoreFull(data) {
+ if(!ready||busy||writeBlocked) return;
+ setBusy(true);
+ try {
+  const saved=await enqueue(async()=>{
+   ready=null;
+   try { await db.restore(data); }
+   catch(error) {
+    if(error.code==='RESTORE_OCCUPIED')adoptLoadedState(await db.read());
+    else storageError(error,true);
+    throw error;
+   }
+   const state=await db.read();
+   return adoptLoadedState(state)?state:null;
+  });
+  if(!saved)return;
+  $('#import-preview').hidden=true;
+  historyView.render();
+  renderTemplates();
+  await renderConflictCopies();
+  storageOK();
+  toast('Полный снимок восстановлен. Тренировок: '+saved.history.length+'.');
+ } catch(error) {
+  toast(error.message);
+ } finally {
+  setBusy(false);
+ }
+}
 async function exportData(){
  if(!ready||busy)return;
  await queue;
  if(writeBlocked){downloadBackup(conflictCopy,'hybrid-training-conflict-');conflictDownloaded=true;return}
+ if(db.version()===3)return exportFull();
  let stored;
  try{stored=await db.read()}catch(error){storageError(error);return}
  const exportedAt=new Date().toISOString();
@@ -854,9 +1131,21 @@ async function exportData(){
   catch(error){if(error.code!=='REVISION_CONFLICT')throw error}
  }).catch(storageError);
 }
-async function previewImport(ev){const file=ev.target.files[0];ev.target.value='';pendingImport=null;const box=$('#import-preview');box.replaceChildren();box.hidden=true;if(!file||!ready||busy)return;let backup;try{if(file.size>10*1024*1024)throw Error('Максимальный размер файла — 10 МБ.');backup=validateBackup(JSON.parse(await file.text()));await queue;const current=await db.read(),plan=planImport(backup,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});pendingImport=backup;box.append(el('p','Новых тренировок: '+plan.added.length+'. Исправлений: '+plan.replaced.length+'. Уже есть: '+plan.skipped+'. Шаблонов: '+backup.templates.length+'. '+(plan.draft?'Черновик восстановится.':backup.draft&&!empty(backup.draft)?'Черновик из файла не будет импортирован; текущий черновик сохранится.':'Текущий черновик сохранится.')+(backup.editing?' Несохранённая правка истории восстановится отдельно.':'')));if(plan.replaced.length){box.append(el('p','Будут заменены только указанные тренировки: '+plan.replaced.map(r=>dateLabel(r.after.date)).join(', ')+'. Остальная история сохранится.'))}const b=btn('Импортировать',applyImport,'primary');b.id='confirm-import';box.append(b)}catch(e){box.append(el('p',e instanceof SyntaxError?'Не удалось прочитать JSON.':e.message))}if(backup)appendRestoreActions(box,backup);box.hidden=false}
-async function applyImport(){if(!pendingImport||busy||!ready)return;setBusy(true);try{const plan=await enqueue(async()=>{const current=await db.read(),plan=planImport(pendingImport,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});await db.import(plan.added,plan.draft,plan.catalog,plan.templates,{editing:plan.editing,legacySnapshot:plan.legacySnapshot,backup:plan.backup,corrections:plan.replaced});const corrected=new Map(plan.replaced.map(r=>[r.after.id,r.after]));history=[...current.history.map(w=>corrected.get(w.id)||model.validate(w,true)),...plan.added];catalog=plan.catalog;templates=plan.templates;return plan});if(plan.draft){if(editingWorkoutId)editingOriginalDraft=clone(plan.draft);else draft=plan.draft;}if(plan.legacySnapshot)legacySnapshot=plan.legacySnapshot;if(plan.editing){if(!editingWorkoutId)editingOriginalDraft=clone(draft);editingWorkoutId=plan.editing.workoutId;editingBase=clone(plan.editing.base);draft=clone(plan.editing.workout)}pendingImport=null;$('#import-preview').hidden=true;renderToday();historyView.render();renderTemplates();storageOK();toast('Добавлено тренировок: '+plan.added.length+'.'+(plan.replaced.length?' Исправлено: '+plan.replaced.length+'.':''))}catch(e){toast(e.message)}finally{setBusy(false)}}
-function setupWorker(){if(!('serviceWorker'in navigator)){$('#connection').textContent='Офлайн недоступен';return}const state=()=>$('#connection').textContent=!navigator.onLine?(navigator.serviceWorker.controller?'Без сети · офлайн':'Без сети'):(navigator.serviceWorker.controller?'Офлайн готов':'Готовим офлайн…');navigator.serviceWorker.addEventListener('controllerchange',state);window.addEventListener('online',state);window.addEventListener('offline',state);navigator.serviceWorker.register('./service-worker.js').then(reg=>{const show=()=>{if(reg.waiting&&navigator.serviceWorker.controller){waitingWorker=reg.waiting;$('#update-banner').hidden=false}};show();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',show));state()}).catch(e=>{console.error(e);$('#connection').textContent='Офлайн недоступен'});$('#update-app').onclick=async()=>{if(!waitingWorker||busy||!ready)return;if(editingWorkoutId){toast('Сначала сохрани изменения истории или отмени редактирование.');return}setBusy(true);try{await enqueue(()=>db.draft(clone(draft)));navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});waitingWorker.postMessage({type:'SKIP_WAITING'})}catch(e){storageError(e);setBusy(false)}}}
+async function previewImport(ev){const file=ev.target.files[0];ev.target.value='';pendingImport=null;const box=$('#import-preview');box.replaceChildren();box.hidden=true;if(!file||!ready||busy)return;let backup;try{if(file.size>fullBackup.maxBytes)throw Error('Файл превышает 50 МБ.');
+const raw=JSON.parse(await file.text());
+if(raw?.schemaVersion===9){
+ if(db.version()!==3)throw Error('Для восстановления JSON v9 сначала обнови хранилище.');
+ const data=fullBackup.validate(raw);
+ box.append(el('p','Полный снимок: '+data.history.length+' тренировок, '+data.conflicts.length+' конфликтных копий. Восстановление возможно только в пустой базе.'));
+ const button=btn('Восстановить полный снимок',()=>restoreFull(data),'primary');
+ button.id='confirm-import';box.append(button);box.hidden=false;return;
+}
+if(file.size>10*1024*1024)throw Error('Максимальный размер старого файла — 10 МБ.');
+const incoming=validateBackup(raw);
+fullBackup.validateLegacyMetadata(incoming.legacySnapshot,incoming.lastBackup);
+backup=incoming;await queue;const current=await db.read().catch(failedStorageRead),plan=planImport(backup,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});pendingImport=backup;box.append(el('p','Новых тренировок: '+plan.added.length+'. Исправлений: '+plan.replaced.length+'. Уже есть: '+plan.skipped+'. Шаблонов: '+backup.templates.length+'. '+(plan.draft?'Черновик восстановится.':backup.draft&&!empty(backup.draft)?'Черновик из файла не будет импортирован; текущий черновик сохранится.':'Текущий черновик сохранится.')+(backup.editing?' Несохранённая правка истории восстановится отдельно.':'')));if(plan.replaced.length){box.append(el('p','Будут заменены только указанные тренировки: '+plan.replaced.map(r=>dateLabel(r.after.date)).join(', ')+'. Остальная история сохранится.'))}const b=btn('Импортировать',applyImport,'primary');b.id='confirm-import';box.append(b)}catch(e){box.append(el('p',e instanceof SyntaxError?'Не удалось прочитать JSON.':e.message))}if(backup)appendRestoreActions(box,backup);box.hidden=false}
+async function applyImport(){if(!pendingImport||busy||!ready)return;setBusy(true);try{const plan=await enqueue(async()=>{const current=await db.read(),plan=planImport(pendingImport,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});await db.import(plan.added,plan.draft,plan.catalog,plan.templates,{editing:plan.editing,legacySnapshot:plan.legacySnapshot,backup:plan.backup,corrections:plan.replaced});const corrected=new Map(plan.replaced.map(r=>[r.after.id,r.after]));history=[...current.history.map(w=>corrected.get(w.id)||model.validate(w,true)),...plan.added];catalog=plan.catalog;templates=plan.templates;return plan});if(plan.draft){if(editingWorkoutId)editingOriginalDraft=clone(plan.draft);else draft=plan.draft;}if(plan.legacySnapshot!=null)legacySnapshot=plan.legacySnapshot;if(plan.editing){if(!editingWorkoutId)editingOriginalDraft=clone(draft);editingWorkoutId=plan.editing.workoutId;editingBase=clone(plan.editing.base);draft=clone(plan.editing.workout)}pendingImport=null;$('#import-preview').hidden=true;renderToday();historyView.render();renderTemplates();storageOK();toast('Добавлено тренировок: '+plan.added.length+'.'+(plan.replaced.length?' Исправлено: '+plan.replaced.length+'.':''))}catch(e){toast(e.message)}finally{setBusy(false)}}
+function setupWorker(){if(!('serviceWorker'in navigator)){$('#connection').textContent='Офлайн недоступен';return}const state=()=>$('#connection').textContent=!navigator.onLine?(navigator.serviceWorker.controller?'Без сети · офлайн':'Без сети'):(navigator.serviceWorker.controller?'Офлайн готов':'Готовим офлайн…');navigator.serviceWorker.addEventListener('controllerchange',state);window.addEventListener('online',state);window.addEventListener('offline',state);navigator.serviceWorker.register('./service-worker.js').then(reg=>{const show=()=>{if(reg.waiting&&navigator.serviceWorker.controller){waitingWorker=reg.waiting;$('#update-banner').hidden=false}};show();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',show));state()}).catch(e=>{console.error(e);$('#connection').textContent='Офлайн недоступен'});$('#update-app').onclick=async()=>{if(!waitingWorker||busy||!ready)return;if(editingWorkoutId){toast('Сначала сохрани изменения истории или отмени редактирование.');return}if(Hybrid.timing.active(draft)){toast('Поставь активный блок на паузу перед обновлением.');return}setBusy(true);try{await enqueue(()=>db.draft(clone(draft)));navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});waitingWorker.postMessage({type:'SKIP_WAITING'})}catch(e){storageError(e);setBusy(false)}}}
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(b.dataset.view==='today'&&currentBlock){currentBlock=null;renderToday()}switchView(b.dataset.view)});$('#training-dock').onclick=()=>{currentBlock=$('#training-dock').dataset.section||null;switchView('today');renderToday();(currentBlock?$('#back-blocks'):$('#quick-blocks button'))?.focus({preventScroll:true})};$('#close-picker').onclick=()=>$('#picker').close();$('#exercise-search').oninput=renderPicker;
 Hybrid.equipmentLabels.forEach(([key,label])=>$('#equipment-filter').add(new Option(label,key)));$('#custom-equipment').add(new Option('Не указывать',''));Hybrid.equipmentLabels.filter(([key])=>key!=='all').forEach(([key,label])=>$('#custom-equipment').add(new Option(label,key)));$('#equipment-filter').onchange=renderPicker;
 $('#picker-section').add(new Option('Выбери направление',''));$('#group-section').add(new Option('Без направления',''));sections.forEach(section=>$('#group-section').add(new Option(section.title,section.id)));
@@ -884,7 +1173,7 @@ $('#group-form').onsubmit=event=>{
  syncDraftOrder();$('#group-dialog').close();if(!previous&&group.entryMode==='rounds')openPicker(sections.find(s=>s.id===groupSection(group)),group.id);
 };
 $('#custom-form').onsubmit=ev=>{ev.preventDefault();const name=$('#custom-name').value.trim();if(!name)return;pickerSection??=sections[1];const normalized=name.toLocaleLowerCase('ru').replace(/\s+/g,' '),match=pickerSection.exercises.find(([,n])=>n.toLocaleLowerCase('ru')===normalized)||catalog.find(e=>e.id.startsWith('custom:')&&(!e.sectionId||e.sectionId===pickerSection.id)&&e.name.toLocaleLowerCase('ru').replace(/\s+/g,' ')===normalized),id=match?(Array.isArray(match)?match[0]:match.id):'custom:'+uid();if(!match){catalog.push({id,name,sectionId:pickerSection.id,fields:['weightKg','reps'],distanceUnit:'m',volumeEnabled:false,bodyweight:false,equipment:$('#custom-equipment').value,favorite:false,variants:[]});saveCatalog()}addExercise(id,name)};
-$('#workout-date').oninput=()=>{draft.date=$('#workout-date').value;saveDraft();renderBlockReminder()};$('#workout-note').oninput=()=>{draft.note=$('#workout-note').value;saveDraft();updateTotal()};$('#finish').onclick=finish;$('#clear-draft').onclick=()=>{if(!ready||busy||!confirm('Очистить черновик?'))return;draft=model.empty();saveDraft();renderToday()};$('#save-template').onclick=openTemplateDialog;$('#close-template').onclick=()=>$('#template-dialog').close();$('#template-form').onsubmit=event=>{event.preventDefault();saveTemplate()};$('#export').onclick=exportData;$('#import-file').onchange=previewImport;
+$('#workout-date').oninput=()=>{if(!ready||busy)return;draft.date=$('#workout-date').value;saveDraft();renderBlockReminder()};$('#workout-note').oninput=()=>{if(!ready||busy)return;draft.note=$('#workout-note').value;saveDraft();updateTotal()};$('#finish').onclick=finish;$('#clear-draft').onclick=()=>{if(!ready||busy||!confirm('Очистить черновик?'))return;draft=model.empty();saveDraft();renderToday()};$('#save-template').onclick=openTemplateDialog;$('#close-template').onclick=()=>$('#template-dialog').close();$('#template-form').onsubmit=event=>{event.preventDefault();saveTemplate()};$('#export').onclick=exportData;$('#import-file').onchange=previewImport;
 $('#back-blocks').onclick=()=>{currentBlock=null;renderToday();window.scrollTo(0,0)};$('#timer-toggle').onclick=()=>{if(!ready||busy||!currentBlock||editingWorkoutId)return;Hybrid.timing.toggleBlock(draft,currentBlock);saveDraft();renderToday()};$('#manual-time').onchange=()=>{try{const seconds=model.parseDuration($('#manual-time').value);Hybrid.timing.setBlock(draft,currentBlock,seconds);$('#manual-time').setCustomValidity('');saveDraft();updateTimerDisplay();updateTotal()}catch(e){$('#manual-time').setCustomValidity(e.message)}};setInterval(updateTimerDisplay,1000);document.addEventListener('visibilitychange',updateTimerDisplay);
 
 new ResizeObserver(syncEntryViewport).observe($('#compact-entry'));
@@ -893,7 +1182,11 @@ window.visualViewport?.addEventListener('scroll',syncEntryViewport);
 document.addEventListener('focusin',syncEntryViewport);
 document.addEventListener('focusout',()=>requestAnimationFrame(syncEntryViewport));
 
-setBusy(true);renderToday();db.open().then(async()=>{let data=await db.read();db.adoptRevision(data.revision);if(data.history.some(w=>w.schemaVersion!==2)||(data.draft&&data.draft.schemaVersion!==2)){const snapshot={migratedAt:new Date().toISOString(),history:data.history,draft:data.draft},migrated=data.history.map(w=>w.schemaVersion===2?w:model.legacy(w,true)),next=data.draft?(data.draft.schemaVersion===2?data.draft:model.legacy(data.draft)):null;await db.migrate(migrated,next,snapshot);data=await db.read();toast('Старая история перенесена.')}applyLoadedData({...data,editing:null});if(data.editing){const session=validateEditing(data.editing),base=history.find(w=>w.id===session.workoutId);if(JSON.stringify(base)!==JSON.stringify(session.base)){editingOriginalDraft=clone(draft);editingWorkoutId=session.workoutId;editingBase=session.base;draft=session.workout;ready=true;setBusy(false);storageError(Object.assign(new Error('Сохранённая правка истории основана на другой версии тренировки.'),{code:'REVISION_CONFLICT'}));return}applyLoadedData(data)}await renderConflictCopies();ready=true;renderToday();renderTemplates();storageOK();setBusy(false);if(data.backup)$('#backup-info').textContent='Последний экспорт: '+new Date(data.backup).toLocaleString('ru-RU')}).catch(e=>{setBusy(false);storageError(e)});setupWorker();
+setBusy(true);renderToday();db.open().then(async()=>{let data=await db.read();const older=[...data.history,data.draft].filter(w=>w&&![2,3].includes(w.schemaVersion));
+if(older.length){
+ if(!editableSnapshot(data))return;
+ if(db.version()!==2||older.some(w=>w.schemaVersion!==undefined&&w.schemaVersion!==1))throw Error('Версия записи не поддерживается.');
+ const snapshot={migratedAt:new Date().toISOString(),history:data.history,draft:data.draft},migrated=data.history.map(w=>[2,3].includes(w.schemaVersion)?w:model.legacy(w,true)),next=data.draft?([2,3].includes(data.draft.schemaVersion)?data.draft:model.legacy(data.draft)):null;applyLoadedData({...data,history:migrated,draft:next});await db.migrate(migrated,next,snapshot,data.revision);data=await db.read();toast('Старая история перенесена.')}if(!adoptLoadedState(data))return;await renderConflictCopies();if(!ready)return;renderToday();renderTemplates();storageOK();setBusy(false);reflectUpgrade();if(data.backup)$('#backup-info').textContent='Последний экспорт: '+new Date(data.backup).toLocaleString('ru-RU')}).catch(e=>{setBusy(false);storageError(e)});setupWorker();
 $('#clear-draft').onclick=async()=>{if(editingWorkoutId){cancelWorkoutEdit();return}if(!ready||busy||writeBlocked||!confirm('Очистить черновик?'))return;const next=model.empty();setBusy(true);try{await enqueue(()=>db.draft(next));draft=next;renderToday();storageOK()}catch(error){storageError(error)}finally{setBusy(false)}};
 window.addEventListener('hybrid-db-closed',()=>storageError(new Error('Хранилище обновлено в другой вкладке. Скачай локальную копию перед закрытием страницы.')));
 })();

@@ -44,7 +44,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     // Open a same-origin inert URL and seed precisely the previous database schema.
     await a.goto(url+'/fixture-blank');
     await a.evaluate(fixture=>new Promise((resolve,reject)=>{
-      const req=indexedDB.open('hybrid-training:/',1);
+      const req=indexedDB.open('hybrid-training:/',2);
       req.onupgradeneeded=()=>{req.result.createObjectStore('history',{keyPath:'id'});req.result.createObjectStore('settings')};
       req.onerror=()=>reject(req.error);
       req.onsuccess=()=>{const db=req.result,tx=db.transaction(['history','settings'],'readwrite');tx.objectStore('history').put(fixture.workout);tx.objectStore('settings').put(fixture.draft,'draft');tx.objectStore('settings').put({synthetic:'original'},'legacySnapshot');tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>reject(tx.error)};
@@ -77,7 +77,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     const after=await a.evaluate(()=>Hybrid.db.read());
     assert.equal(after.draft.note,before.draft.note);assert.deepEqual(after.history,before.history);
     assert.equal(errors.length,0,errors.join('\n'));
-    console.log('PASS: IndexedDB v1 data preserved, two same-origin tabs serialize revision checks, stale finish is atomic.');
+    console.log('PASS: IndexedDB v2 data preserved, two same-origin tabs serialize revision checks, stale finish is atomic.');
     await context.close();
   }finally{if(browser)await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

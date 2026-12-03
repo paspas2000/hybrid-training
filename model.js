@@ -66,7 +66,7 @@
   }
   const filled = rec => keys.some(key => rec[key] !== undefined && rec[key] !== null && rec[key] !== '') || !!rec.note?.trim() || Number(rec.attempts?.successful)>0 || Number(rec.attempts?.failed)>0 || rec.marked===true;
   function validate(value, completed = false, incomplete = false) {
-    if (!value || value.schemaVersion !== 2 || !validDate(value.date) || !Array.isArray(value.sections)) throw new Error('Некорректная структура тренировки.');
+    if (!value || ![2, 3].includes(value.schemaVersion) || !validDate(value.date) || !Array.isArray(value.sections)) throw new Error('Некорректная структура тренировки.');
     const definitions = [...Hybrid.sections, ...Hybrid.legacySections];
     const knownSections = new Set(definitions.map(section => section.id));
     const suppliedSections = new Map();
@@ -206,6 +206,10 @@
     if (completed) {
       if ((!count && !Object.keys(out.sectionTiming||{}).length && !(out.groups||[]).some(g=>g.rounds||g.result||g.roundResults?.length)) || typeof value.completedAt !== 'string' || Number.isNaN(Date.parse(value.completedAt))) throw new Error('Некорректная завершённая тренировка.');
       out.id = str(value.id, 150, 'id тренировки', true); out.completedAt = new Date(value.completedAt).toISOString();
+    }
+    if (value.schemaVersion === 3) Hybrid.storageModel.workout(value, out, completed);
+    else if (['lifecycle', 'intervalRuns', 'runningRuns'].some(key => Object.hasOwn(value, key))) {
+      throw new Error('Новые поля тренировки требуют модели v3.');
     }
     return out;
   }

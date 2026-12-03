@@ -1,0 +1,163 @@
+'use strict';
+(() => {
+  const fail = field => { throw new Error('Некорректные данные v3: ' + field + '.'); };
+  function fields(value, required, optional = []) {
+    if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      required.some(key => !Object.hasOwn(value, key)) ||
+      Object.keys(value).some(key => !required.includes(key) && !optional.includes(key))) fail('состав полей');
+  }
+  const id = value => { if (typeof value !== 'string' || !value.trim() || value.length > 150) fail('ID'); };
+  const time = value => { if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) fail('время'); };
+  const number = (value, min = 0) => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > Number.MAX_SAFE_INTEGER) fail('число');
+  };
+  const integer = (value, min = 0) => { number(value, min); if (!Number.isSafeInteger(value)) fail('целое число'); };
+  const duration = value => integer(value);
+  function member(value, choices) { if (!choices.includes(value)) fail('состояние'); }
+  function list(value, limit, validate, key) {
+    if (!Array.isArray(value) || value.length > limit) fail('список');
+    const seen = new Set();
+    for (const entry of value) {
+      validate(entry);
+      if (key) {
+        const identity = key(entry);
+        if (seen.has(identity)) fail('повторяющийся ID');
+        seen.add(identity);
+      }
+    }
+  }
+  function week(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail('дата недели');
+    const date = new Date(value + 'T12:00:00Z');
+    if (!Number.isFinite(date.getTime()) || date.getUTCDay() !== 1 || date.toISOString().slice(0, 10) !== value) fail('понедельник недели');
+  }
+  function workout(source, out, completed) {
+    const { lifecycle, intervalRuns, runningRuns } = source;
+    if (lifecycle === undefined && intervalRuns === undefined && runningRuns === undefined) fail('отсутствуют новые данные');
+    if (Object.values(out.sectionTiming || {}).some(clock => clock.startedAt)) fail('активная метка старого таймера');
+    out.schemaVersion = 3;
+    if (lifecycle !== undefined) {
+      fields(lifecycle, ['sessionId', 'state', 'elapsedMs'], ['activeBlock', 'startedAt', 'checkpointAt']);
+      id(lifecycle.sessionId);
+      member(lifecycle.state, completed ? ['finished'] : ['idle', 'running', 'paused', 'recoveryRequired']);
+      duration(lifecycle.elapsedMs);
+      if (lifecycle.activeBlock !== undefined) member(lifecycle.activeBlock, Hybrid.sections.map(section => section.id));
+      for (const key of ['startedAt', 'checkpointAt']) if (lifecycle[key] !== undefined) time(lifecycle[key]);
+      if ((lifecycle.state === 'running') !== (lifecycle.startedAt !== undefined) ||
+        completed && lifecycle.activeBlock !== undefined) fail('активная тренировка');
+      out.lifecycle = lifecycle;
+    }
+    const active = [];
+    function runState(run, block) {
+      member(run.status, completed ? ['finished'] : ['running', 'paused', 'finished', 'recoveryRequired']);
+      if (run.status === 'running') active.push(block);
+      if (run.checkpointAt !== undefined) time(run.checkpointAt);
+      if (run.status === 'finished' && run.checkpointAt !== undefined) fail('checkpoint завершённой серии');
+    }
+    if (intervalRuns !== undefined) {
+      list(intervalRuns, 1000, run => {
+        fields(run, ['id', 'status', 'phases', 'results'], ['phaseId', 'checkpointAt']);
+        id(run.id);
+        runState(run, 'anaerobic');
+        list(run.phases, 10000, phase => {
+          fields(phase, ['id', 'kind', 'durationMs'], ['exerciseId', 'weightKg', 'round', 'circle']);
+          id(phase.id);
+          member(phase.kind, ['prepare', 'work', 'rest', 'transition']);
+          integer(phase.durationMs, 1);
+          if (phase.kind === 'work') id(phase.exerciseId);
+          else if (phase.exerciseId !== undefined) id(phase.exerciseId);
+          if (phase.weightKg !== undefined) number(phase.weightKg);
+          for (const key of ['round', 'circle']) if (phase[key] !== undefined) integer(phase[key], 1);
+        }, phase => phase.id);
+        const phases = new Map(run.phases.map(phase => [phase.id, phase]));
+        if (!phases.size || run.phaseId !== undefined && !phases.has(run.phaseId)) fail('фаза серии');
+        if (run.status === 'running' && (run.phaseId === undefined || run.checkpointAt === undefined) ||
+          run.status === 'finished' && run.phaseId !== undefined) fail('checkpoint фазы');
+        list(run.results, 10000, result => {
+          fields(result, ['phaseId', 'status', 'durationMs'], ['reps']);
+          member(result.status, ['completed', 'skipped', 'partial', 'interrupted']);
+          duration(result.durationMs);
+          if (!phases.has(result.phaseId) || result.durationMs > phases.get(result.phaseId).durationMs) fail('результат фазы');
+          if (result.reps !== undefined) integer(result.reps);
+        }, result => result.phaseId);
+      }, run => run.id);
+      out.intervalRuns = intervalRuns;
+    }
+    if (runningRuns !== undefined) {
+      list(runningRuns, 1000, run => {
+        fields(run, ['id', 'status', 'segments'], ['openSegment', 'checkpointAt', 'correctedDistanceM']);
+        id(run.id);
+        runState(run, 'endurance');
+        list(run.segments, 10000, segment => {
+          fields(segment, ['id', 'speedKmh', 'durationMs']);
+          id(segment.id); number(segment.speedKmh, Number.EPSILON); duration(segment.durationMs);
+        }, segment => segment.id);
+        if (run.openSegment !== undefined) {
+          fields(run.openSegment, ['id', 'speedKmh', 'startedAt']);
+          id(run.openSegment.id); number(run.openSegment.speedKmh, Number.EPSILON); time(run.openSegment.startedAt);
+          if (run.segments.some(segment => segment.id === run.openSegment.id)) fail('повторный сегмент');
+        }
+        if ((run.status === 'running') !== (run.openSegment !== undefined) ||
+          run.status === 'running' && run.checkpointAt === undefined) fail('checkpoint бега');
+        if (run.correctedDistanceM !== undefined) number(run.correctedDistanceM);
+      }, run => run.id);
+      out.runningRuns = runningRuns;
+    }
+    if (active.length > 1 || active.some(block => lifecycle?.state !== 'running' || lifecycle.activeBlock !== block)) fail('единственный активный блок');
+  }
+
+  function plans(value) {
+    list(value, 10000, plan => {
+      fields(plan, ['id', 'weekStart', 'revisions']);
+      id(plan.id); week(plan.weekStart);
+      list(plan.revisions, 1000, revision => {
+        fields(revision, ['id', 'status', 'plannedSessions', 'createdAt', 'goals']);
+        id(revision.id); member(revision.status, ['draft', 'approved']);
+        integer(revision.plannedSessions); time(revision.createdAt);
+        list(revision.goals, 1000, goal => {
+          fields(goal, ['exerciseId', 'metric', 'target'], ['guidance']);
+          id(goal.exerciseId);
+          member(goal.metric, ['successfulAttempts', 'reps', 'sets', 'volume', 'distanceM', 'activeMs', 'rounds']);
+          number(goal.target, Number.EPSILON);
+          if (goal.guidance !== undefined) {
+            const keys = ['weightKgMin', 'weightKgMax', 'repsMin', 'repsMax', 'speedKmh', 'implements'];
+            fields(goal.guidance, [], keys);
+            for (const [key, val] of Object.entries(goal.guidance)) {
+              if (key.startsWith('reps') || key === 'implements') integer(val, 1);
+              else number(val);
+            }
+          }
+        }, goal => goal.exerciseId);
+      }, revision => revision.id);
+      if (!plan.revisions.length) fail('редакции плана');
+    }, plan => plan.weekStart);
+    if (new Set(value.map(plan => plan.id)).size !== value.length) fail('повторяющийся ID плана');
+  }
+
+  function references(value) {
+    list(value, 10000, ref => {
+      fields(ref, ['weekStart', 'exerciseId', 'algorithmVersion', 'sourceKind', 'windowDays'],
+        ['sourceDate', 'sourceWorkoutId', 'sourceRecordId', 'referenceWeightKg', 'thresholdRatio', 'thresholdWeightKg']);
+      week(ref.weekStart); id(ref.exerciseId); integer(ref.algorithmVersion, 1);
+      member(ref.sourceKind, ['recent', 'stale', 'none']);
+      integer(ref.windowDays, 1);
+      const sourceKeys = ['sourceDate', 'sourceWorkoutId', 'sourceRecordId', 'referenceWeightKg', 'thresholdRatio', 'thresholdWeightKg'];
+      if (ref.sourceKind === 'none') {
+        if (sourceKeys.some(key => Object.hasOwn(ref, key))) fail('опора без источника');
+      } else {
+        for (const key of ['sourceWorkoutId', 'sourceRecordId']) id(ref[key]);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(ref.sourceDate) || ref.sourceDate >= ref.weekStart) fail('источник опоры');
+        time(ref.sourceDate);
+        for (const key of ['referenceWeightKg', 'thresholdRatio', 'thresholdWeightKg']) number(ref[key]);
+        if (ref.thresholdRatio > 1) fail('порог опоры');
+      }
+    }, ref => JSON.stringify([ref.weekStart, ref.exerciseId]));
+  }
+
+  function preferences(value) {
+    fields(value, [], ['collapsedHint']);
+    if (value.collapsedHint !== undefined && typeof value.collapsedHint !== 'boolean') fail('настройка подсказки');
+  }
+
+  Hybrid.storageModel = { fields, id, time, list, workout, plans, references, preferences };
+})();

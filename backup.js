@@ -16,6 +16,12 @@ function validateDefinition(d){
 function validateEditing(value){if(!value||typeof value.workoutId!=='string')throw Error('Некорректное редактирование истории.');const base=model.validate(value.base,true),workout=model.validate(value.workout,true,true);if(base.id!==value.workoutId||workout.id!==value.workoutId)throw Error('ID редактируемой тренировки не совпадает.');return{workoutId:value.workoutId,base,workout}}
 function validateBackup(raw){
  if(!raw||raw.app!=='hybrid-training'||![1,2,3,4,5,6,7,8].includes(raw.schemaVersion)||!Array.isArray(raw.history)||raw.history.length>10000)throw Error('Нужен JSON-экспорт «Гибрид» версии 1–8.');
+ const isV3 = workout => workout?.schemaVersion === 3;
+ if (raw.history.some(isV3) || isV3(raw.draft) || isV3(raw.editing?.base) || isV3(raw.editing?.workout) ||
+   Array.isArray(raw.templates) && raw.templates.some(template => isV3(template?.workout)) ||
+   Array.isArray(raw.historyCorrections) && raw.historyCorrections.some(isV3)) {
+  throw Error('Для данных модели v3 нужен полный снимок версии 9.');
+ }
  const data={editing:raw.editing==null?null:validateEditing(raw.editing),legacySnapshot:raw.legacySnapshot??null,lastBackup:raw.lastBackup??null,history:raw.history.map(w=>raw.schemaVersion===1?model.legacy(w,true):model.validate(w,true)),draft:raw.draft==null?null:raw.schemaVersion===1?model.legacy(raw.draft):model.validate(raw.draft,false,true),catalog:raw.schemaVersion>=2&&Array.isArray(raw.catalog)?raw.catalog.map(validateDefinition):[],templates:raw.schemaVersion>=2&&Array.isArray(raw.templates)?raw.templates.map(model.template):[]},ids=new Set(),templateIds=new Set();
  data.history.forEach(w=>{if(ids.has(w.id))throw Error('Повторяются ID тренировок.');ids.add(w.id)});
  data.templates.forEach(template=>{if(templateIds.has(template.id))throw Error('Повторяются ID шаблонов.');templateIds.add(template.id)});
@@ -28,11 +34,11 @@ function planImport(backup,current,localCatalog,localEditing){
  backup.catalog.forEach(d=>{const old=nextCatalog.find(e=>e.id===d.id);if(!old)nextCatalog.push(d);else{if(old.favoriteSections&&d.favoriteSections)old.favoriteSections=[...new Set([...old.favoriteSections,...d.favoriteSections])];else if(!old.favorite&&d.favoriteSections)old.favoriteSections=[...d.favoriteSections];else if(d.favorite&&!d.favoriteSections)delete old.favoriteSections;old.favorite=old.favorite||d.favorite;old.variants=[...new Set([...(old.variants||[]),...(d.variants||[])])].slice(0,50);if(!old.equipment)old.equipment=d.equipment}});
  const nextTemplates=clone(current.templates||[]),knownTemplates=new Map(nextTemplates.map(template=>[template.id,template]));
  backup.templates.forEach(template=>{const old=knownTemplates.get(template.id);if(!old){nextTemplates.push(template);knownTemplates.set(template.id,template)}else if(JSON.stringify(old)!==JSON.stringify(template))throw Error('Конфликт: шаблоны с одинаковым ID отличаются. Импорт отменён.')});
- return{added,replaced,skipped,draft:backup.draft&&(!current.draft||empty(current.draft))?backup.draft:null,catalog:nextCatalog,templates:nextTemplates,editing:backup.editing||null,legacySnapshot:current.legacySnapshot||backup.legacySnapshot||null,backup:current.backup||backup.lastBackup||null}
+ return{added,replaced,skipped,draft:backup.draft&&(!current.draft||empty(current.draft))?backup.draft:null,catalog:nextCatalog,templates:nextTemplates,editing:backup.editing||null,legacySnapshot:current.legacySnapshot??backup.legacySnapshot??null,backup:current.backup||backup.lastBackup||null}
 }
 function buildExport(data,exportedAt){
  const result={app:'hybrid-training',schemaVersion:8,exportedAt,history:data.history,draft:data.draft,editing:data.editing,catalog:data.catalog,templates:data.templates,lastBackup:data.lastBackup};
- if(data.legacySnapshot)result.legacySnapshot=data.legacySnapshot;return result;
+ if(data.legacySnapshot!=null)result.legacySnapshot=data.legacySnapshot;return result;
 }
 Hybrid.backup={validateDefinition,validateEditing,validateBackup,planImport,buildExport};
 })();

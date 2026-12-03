@@ -148,7 +148,7 @@ assert.equal(preserved.sectionTiming.lower,undefined);
 assert.equal(preserved.sectionTiming.upper,undefined);
 await page.locator('[data-view=data]').click();const downloadPromise=page.waitForEvent('download');await page.locator('#export').click();
 const backup=JSON.parse(fs.readFileSync(await(await downloadPromise).path(),'utf8'));
-assert.equal(backup.schemaVersion,8);
+assert.equal(backup.schemaVersion,9);
 const archivedSwing=backup.history.find(workout=>workout.id==='old-four').sections.find(section=>section.id==='skill').exercises[0];
 assert.equal(archivedSwing.id,'old-swing');
 assert.equal(archivedSwing.exerciseId,'kb-rotational-swing');

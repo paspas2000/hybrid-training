@@ -16,6 +16,7 @@
   <script src="./data.js" defer></script>
   <script src="./db.js" defer></script>
   <script src="./timing.js" defer></script>
+  <script src="./storage-model.js" defer></script>
   <script src="./model.js" defer></script>
   <script src="./simple-stats.js" defer></script>
   <script src="./coach.js" defer></script>
@@ -23,6 +24,7 @@
   <script src="./history-view.js" defer></script>
   <script src="./stats-view.js" defer></script>
   <script src="./backup.js" defer></script>
+  <script src="./full-backup.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -171,6 +173,16 @@
       <article class="panel"><h2>Резервная копия</h2>
         <p>Сохрани историю, черновик, шаблоны и настройки в файл JSON.</p>
         <div class="backup-actions"><button id="export" class="primary">Скачать JSON</button><label class="secondary file-button">Импортировать JSON<input id="import-file" type="file" accept="application/json,.json"></label></div>
+        <section id="storage-upgrade" hidden>
+          <p>Перед переходом на новое хранилище сохрани и проверь полную копию. Она включает заметки, настройки и конфликтные копии.</p>
+          <button id="prepare-storage-upgrade" class="secondary">Скачать копию перед обновлением</button>
+          <label class="secondary file-button">Проверить сохранённую копию
+            <input id="verify-storage-backup" type="file" accept="application/json,.json">
+          </label>
+          <button id="apply-storage-upgrade" class="primary" disabled>Обновить хранилище</button>
+          <p id="storage-upgrade-status" role="status"></p>
+        </section>
+        <p><a href="./recovery.html">Режим восстановления</a></p>
         <p id="backup-info" class="muted"></p><div id="import-preview" hidden></div><div id="conflict-copies"></div>
       </article>
       <article class="panel"><h2>Библиотека упражнений</h2><div id="personalization"></div></article>

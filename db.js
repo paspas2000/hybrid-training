@@ -6,38 +6,143 @@
   const revisionKey = '__revision';
   const conflictPrefix = '__conflict:';
 
-  function open() {
-    return new Promise((resolve, reject) => {
-      const request = indexedDB.open('hybrid-training:' + path, 2);
-      let blocked = false;
-      request.onupgradeneeded = event => {
-        if (blocked) { request.transaction.abort(); return; }
-        const db = request.result;
-        if (event.oldVersion === 0) {
-          db.createObjectStore('history', { keyPath: 'id' });
-          db.createObjectStore('settings');
-        }
-      };
-      request.onerror = () => reject(request.error);
-      request.onblocked = () => {
-        blocked = true;
-        reject(new Error('Для обновления хранилища закрой другие вкладки дневника и открой приложение снова.'));
-      };
-      request.onsuccess = () => {
-        if (blocked) { request.result.close(); return; }
-        connection = request.result;
+  const name = 'hybrid-training:' + path;
+  const settingsKeys = () => Hybrid.fullBackup.settingsKeys;
+  const stores = ['history', 'settings'];
+  let opening;
+  let recoveryMode = false;
+
+  function connect(opened) {
+    connection = opened;
+    revision = undefined;
+    opened.onclose = () => {
+      if (connection === opened) {
+        connection = undefined;
         revision = undefined;
-        const opened = connection;
-        opened.onversionchange = () => {
-          opened.close();
-          if (connection === opened) connection = undefined;
-          window.dispatchEvent(new Event('hybrid-db-closed'));
-        };
-        resolve();
+        window.dispatchEvent(new Event('hybrid-db-closed'));
+      }
+    };
+    opened.onversionchange = () => { opened.close(); opened.onclose(); };
+  }
+
+  function requestOpen(version, upgrade) {
+    return new Promise((resolve, reject) => {
+      const request = version === undefined ? indexedDB.open(name) : indexedDB.open(name, version);
+      let cancelled = false;
+      let failure;
+      request.onblocked = () => {
+        cancelled = true;
+        reject(Object.assign(new Error('Для обновления хранилища закрой другие вкладки дневника и повтори попытку.'), { code: 'UPGRADE_BLOCKED' }));
+      };
+      request.onupgradeneeded = event => {
+        const tx = request.transaction;
+        if (cancelled) { tx.abort(); return; }
+        try { upgrade(event.oldVersion, request.result, tx, error => { failure = error; tx.abort(); }); }
+        catch (error) { failure = error; tx.abort(); }
+      };
+      request.onerror = () => reject(failure || request.error);
+      request.onsuccess = () => {
+        if (cancelled) { request.result.close(); return; }
+        resolve(request.result);
       };
     });
   }
-  function transaction(stores, mode, callback) {
+
+  function withOpen(task) {
+    if (opening) return Promise.reject(new Error('Хранилище уже открывается.'));
+    opening = task().finally(() => { opening = undefined; });
+    return opening;
+  }
+
+  function createStores(db) {
+    db.createObjectStore('history', { keyPath: 'id' });
+    db.createObjectStore('settings');
+  }
+
+  function open({ recovery = false } = {}) {
+    if (recoveryMode && !recovery) return deniedInRecovery();
+    return withOpen(async () => {
+      // A recovery entry cannot reopen this module with write permissions.
+      if (recovery) recoveryMode = true;
+      let missing = false;
+      let opened;
+      try {
+        opened = await requestOpen(undefined, (old, db, tx) => {
+          missing = old === 0;
+          tx.abort();
+        });
+      } catch (error) {
+        if (!missing || error.name !== 'AbortError') throw error;
+      }
+      if (!opened && !recovery) opened = await requestOpen(3, (old, db) => {
+        if (old !== 0) throw new Error('База возникла в другой вкладке. Открой приложение снова.');
+        createStores(db);
+      });
+      if (!opened || ![2, 3].includes(opened.version) || recovery && opened.version !== 3) {
+        opened?.close();
+        throw new Error('Эта версия хранилища не поддерживается. Для базы v1 сначала открой совместимую версию v2.');
+      }
+      connect(opened);
+      return opened.version;
+    });
+  }
+
+  function snapshotRequests(tx) {
+    const settings = tx.objectStore('settings');
+    const keys = settings.getAllKeys();
+    const values = settings.getAll();
+    const history = tx.objectStore('history').getAll();
+    return { done: history, result() {
+      const state = { history: history.result, conflicts: [], revision: 0 };
+      for (const [i, key] of keys.result.entries()) {
+        const value = values.result[i];
+        if (key === revisionKey) state.revision = value;
+        else if (settingsKeys().includes(key)) state[key] = value;
+        else if (typeof key === 'string' && key.startsWith(conflictPrefix)) {
+          state.conflicts.push({ id: key.slice(conflictPrefix.length), value });
+        } else throw new Error('Неизвестный ключ хранилища. Операция остановлена.');
+      }
+      if (!validRevision(state.revision)) throw new Error('Повреждена ревизия хранилища.');
+      return state;
+    } };
+  }
+
+  function upgrade(expected) {
+    if (recoveryMode) return deniedInRecovery();
+    return withOpen(async () => {
+      if (connection?.version !== 2) throw new Error('Переход возможен только из открытой базы v2.');
+      const previous = connection;
+      await writes;
+      previous.close();
+      connection = undefined;
+      revision = undefined;
+      let upgraded = false;
+      const opened = await requestOpen(3, (old, db, tx, abort) => {
+        upgraded = true;
+        if (old !== 2) throw new Error('Исходная версия базы изменилась.');
+        const snapshot = snapshotRequests(tx);
+        snapshot.done.onsuccess = () => {
+          try {
+            const actual = snapshot.result();
+            if (Hybrid.fullBackup.fingerprint(actual) !== expected || actual.revision === Number.MAX_SAFE_INTEGER) {
+              throw new Error('Данные изменились после экспорта. Подготовь новую резервную копию.');
+            }
+            // Existing data is already model v2. The database version is the migration marker.
+            tx.objectStore('settings').put(actual.revision + 1, revisionKey);
+          } catch (error) { abort(error); }
+        };
+      });
+      if (!upgraded) {
+        opened.close();
+        throw new Error('База уже обновлена другой вкладкой. Открой приложение снова.');
+      }
+      connect(opened);
+      return opened.version;
+    });
+  }
+  function transaction(stores, mode, callback, exportMarker = false) {
+    // Includes non-OCC conflict archive writes, which also use this primitive.
+    if (recoveryMode && mode !== 'readonly' && !exportMarker) return deniedInRecovery();
     return new Promise((resolve, reject) => {
       try {
         if (!connection) throw new Error('Хранилище закрыто или обновлено в другой вкладке. Сохрани локальные изменения и открой приложение снова.');
@@ -62,10 +167,14 @@
   }
   // Check and update the revision in the same readwrite transaction as the data.
   // Queue writes in this tab so successive calls observe the revision of the preceding commit.
-  function write(stores, callback) {
+  function deniedInRecovery() {
+    return Promise.reject(new Error('Режим восстановления разрешает только запись даты проверенного экспорта.'));
+  }
+  function write(stores, callback, exportMarker = false, snapshotRevision) {
+    if (recoveryMode && !exportMarker) return deniedInRecovery();
     const task = writes.then(async () => {
-      if (!validRevision(revision)) throw new Error('Ревизия хранилища не загружена.');
-      const expected = revision;
+      const expected = snapshotRevision === undefined ? revision : snapshotRevision;
+      if (!validRevision(expected)) throw new Error('Ревизия хранилища не загружена.');
       const next = await transaction([...new Set([...stores, 'settings'])], 'readwrite', tx => {
         const settings = tx.objectStore('settings');
         const request = settings.get(revisionKey);
@@ -86,14 +195,51 @@
           } catch (error) { tx.operationError = error; tx.abort(); }
         };
         return () => expected + 1;
-      });
+      }, exportMarker);
       revision = next;
     });
     writes = task.catch(() => {});
     return task;
   }
+  function hasUserSetting(state, key) {
+    if (!Object.hasOwn(state, key) || key === 'backup' || state[key] == null) return false;
+    if (['catalog', 'templates', 'plans', 'references'].includes(key) && Array.isArray(state[key])) {
+      return state[key].length > 0;
+    }
+    if (key === 'preferences') return Object.keys(state[key]).length > 0;
+    return true;
+  }
+
+  function restore(snapshot) {
+    if (recoveryMode) return deniedInRecovery();
+    if (connection?.version !== 3) return Promise.reject(new Error('Для восстановления JSON v9 нужна база v3.'));
+    const data = Hybrid.fullBackup.validate(snapshot);
+    return write(stores, tx => {
+      const current = snapshotRequests(tx);
+      current.done.onsuccess = () => {
+        try {
+          const state = current.result();
+          if (state.history.length || state.conflicts.length ||
+            settingsKeys().some(key => hasUserSetting(state, key))) {
+            throw Object.assign(new Error('Полное восстановление доступно только в пустой базе.'), { code: 'RESTORE_OCCUPIED' });
+          }
+          const history = tx.objectStore('history'), settings = tx.objectStore('settings');
+          for (const workout of data.history) history.add(workout);
+          for (const key of settingsKeys()) {
+            if (Object.hasOwn(data.settings, key)) settings.put(data.settings[key], key);
+            else if (Object.hasOwn(state, key)) settings.delete(key);
+          }
+          for (const copy of data.conflicts) settings.add(copy.value, conflictPrefix + copy.id);
+        } catch (error) { tx.operationError = error; tx.abort(); }
+      };
+    });
+  }
   Hybrid.db = {
     open,
+    upgrade,
+    restore,
+    version: () => connection?.version,
+    snapshot: () => transaction(stores, 'readonly', tx => snapshotRequests(tx).result),
     adoptRevision,
     read: () => transaction(['history', 'settings'], 'readonly', tx => {
       const history = tx.objectStore('history').getAll();
@@ -113,7 +259,7 @@
       tx.objectStore('settings').delete('draft');
     }),
     updateWorkout: workout => write(['history','settings'], tx => {tx.objectStore('history').put(workout);tx.objectStore('settings').delete('editing')}),
-    editing: value => write(['settings'],tx=>value?tx.objectStore('settings').put(value,'editing'):tx.objectStore('settings').delete('editing')),
+    editing: (value, snapshotRevision) => write(['settings'],tx=>value?tx.objectStore('settings').put(value,'editing'):tx.objectStore('settings').delete('editing'),false,snapshotRevision),
     deleteWorkout: id => write(['history'], tx => tx.objectStore('history').delete(id)),
     import: (history, draft, catalog, templates, extra={}) => write(['history', 'settings'], tx => {
       history.forEach(workout => tx.objectStore('history').add(workout));
@@ -129,15 +275,18 @@
       if (templates) tx.objectStore('settings').put(templates, 'templates');
       for(const key of ['editing','legacySnapshot','backup'])if(extra[key]!=null)tx.objectStore('settings').put(extra[key],key);
     }),
-    backup: value => write(['settings'], tx => tx.objectStore('settings').put(value, 'backup')),
+    backup: value => {
+      if (recoveryMode) Hybrid.storageModel.time(value);
+      return write(['settings'], tx => tx.objectStore('settings').put(value, 'backup'), true);
+    },
     catalog: value => write(['settings'], tx => tx.objectStore('settings').put(value, 'catalog')),
     templates: value => write(['settings'], tx => tx.objectStore('settings').put(value, 'templates')),
-    migrate: (history, draft, snapshot) => write(['history', 'settings'], tx => {
+    migrate: (history, draft, snapshot, snapshotRevision) => write(['history', 'settings'], tx => {
       const workouts = tx.objectStore('history'), settings = tx.objectStore('settings');
       history.forEach(workout => workouts.put(workout));
       if (draft) settings.put(draft, 'draft');
       settings.put(snapshot, 'legacySnapshot');
-    }),
+    }, false, snapshotRevision),
     saveConflict: (id, value) => {
       if (typeof id !== 'string' || !id) return Promise.reject(new Error('Некорректный идентификатор конфликтной копии.'));
       return transaction(['settings'], 'readwrite', tx => tx.objectStore('settings').put(value, conflictPrefix + id));

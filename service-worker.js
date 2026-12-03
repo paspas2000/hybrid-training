@@ -1,9 +1,10 @@
 'use strict';
 // Increase VERSION whenever any app-shell file changes.
-const VERSION = 'v6.1.22';
+const VERSION = 'v6.1.26';
 const PREFIX = 'hybrid-training:' + self.registration.scope + ':';
-const CACHE = PREFIX + VERSION;
-const SHELL = ['./', './index.html', './styles.css', './data.js', './db.js', './model.js', './coach.js', './timing.js', './simple-stats.js', './history-facts.js', './history-view.js', './stats-view.js', './backup.js', './app.js', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+const RECOVERY = self.location.pathname.endsWith('/recovery-service-worker.js');
+const CACHE = PREFIX + VERSION + (RECOVERY ? '-recovery' : '');
+const SHELL = ['./', './index.html', './styles.css', './data.js', './db.js', './storage-model.js', './model.js', './coach.js', './timing.js', './simple-stats.js', './history-facts.js', './history-view.js', './stats-view.js', './backup.js', './full-backup.js', './app.js', './recovery.html', './recovery.js', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 const ASSETS = new Set(SHELL.map(path => new URL(path, self.registration.scope).href));
 self.addEventListener('install', event => {
   // Ignore the browser's HTTP cache when a new worker warms its offline shell.
@@ -19,6 +20,13 @@ self.addEventListener('activate', event => {
 });
 self.addEventListener('message', event => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  if (event.data?.type === 'RECOVERY_READY' && event.ports[0]) {
+    event.waitUntil((async () => {
+      const cache = await caches.open(CACHE);
+      const results = await Promise.all(SHELL.map(file => cache.match(file)));
+      event.ports[0].postMessage(results.every(Boolean));
+    })().catch(() => event.ports[0].postMessage(false)));
+  }
 });
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
@@ -26,7 +34,9 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin || !url.href.startsWith(self.registration.scope)) return;
   // App-shell only: do not cache exported data, arbitrary URLs, or any requests outside this repository.
   if (event.request.mode === 'navigate') {
-    event.respondWith(caches.open(CACHE).then(cache => cache.match('./index.html')).then(cached => cached || fetch(event.request)));
+    const entry = RECOVERY || url.pathname === new URL('./recovery.html', self.registration.scope).pathname
+      ? './recovery.html' : './index.html';
+    event.respondWith(caches.open(CACHE).then(cache => cache.match(entry)).then(cached => cached || fetch(event.request)));
   } else if (ASSETS.has(url.href)) {
     event.respondWith(caches.open(CACHE).then(cache => cache.match(event.request)).then(cached => cached || fetch(event.request)));
   }

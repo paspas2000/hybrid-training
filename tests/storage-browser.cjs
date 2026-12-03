@@ -2,6 +2,7 @@
 
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
@@ -12,7 +13,7 @@ const mime = {
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png'
 };
 
-async function setup(context) {
+async function setup(context, baseline = false) {
   await context.route(origin + '/**', async route => {
     const pathname = decodeURIComponent(new URL(route.request().url()).pathname);
     if (pathname === '/fixture-blank') {
@@ -26,6 +27,11 @@ async function setup(context) {
     }
     if (!(await fs.stat(file).catch(() => null))?.isFile()) {
       await route.fulfill({ status: 404 });
+      return;
+    }
+    if (baseline) {
+      const body = execFileSync('git', ['show', '292f536:' + path.relative(root, file)], { cwd: root });
+      await route.fulfill({ body, contentType: mime[path.extname(file)] || 'application/octet-stream' });
       return;
     }
     await route.fulfill({ path: file, contentType: mime[path.extname(file)] || 'application/octet-stream' });
@@ -375,9 +381,9 @@ async function historyAndJSON(context) {
   assert.equal(await page.locator('#workout-note').inputValue(), 'Правка старой тренировки');
   await nav(page, 'data');
   const exported = await downloadJSON(page, page.locator('#export'));
-  assert.equal(exported.schemaVersion, 8);
-  assert.equal(exported.draft.note, 'Черновик отдельно');
-  assert.equal(exported.editing.workout.note, 'Правка старой тренировки');
+  assert.equal(exported.schemaVersion, 9);
+  assert.equal(exported.settings.draft.note, 'Черновик отдельно');
+  assert.equal(exported.settings.editing.workout.note, 'Правка старой тренировки');
   assert.equal(exported.history.find(w => w.id === 'json-v1').note, 'Старый экспорт');
   await nav(page, 'today');
   await page.locator('#finish').click();
@@ -406,8 +412,8 @@ async function historyAndJSON(context) {
     await importBackup(restored, exported);
     const imported = await read(restored);
     assert.deepEqual(imported.history, exported.history);
-    assert.equal(imported.draft.note, exported.draft.note);
-    assert.deepEqual(imported.editing, exported.editing);
+    assert.equal(imported.draft.note, exported.settings.draft.note);
+    assert.deepEqual(imported.editing, exported.settings.editing);
     await nav(restored, 'today');
     await restored.locator('#clear-draft').click();
     await restored.waitForFunction(async () => !(await Hybrid.db.read()).editing);
@@ -592,8 +598,8 @@ async function staleExport(context) {
   await waitDraft(a, 'Актуальный черновик');
   await nav(b, 'data');
   const exported = await downloadJSON(b, b.locator('#export'));
-  assert.equal(exported.draft.note, 'Актуальный черновик');
-  assert.equal(exported.editing, null);
+  assert.equal(exported.settings.draft.note, 'Актуальный черновик');
+  assert.equal(exported.settings.editing ?? null, null);
   assert.equal(exported.history[0].note, 'Изменённая тренировка');
 
   const clean = await context.browser().newContext({ serviceWorkers: 'block' });
@@ -605,7 +611,7 @@ async function staleExport(context) {
     await importBackup(restored, exported);
     const saved = await read(restored);
     assert.deepEqual(saved.history, exported.history);
-    assert.equal(saved.draft.note, exported.draft.note);
+    assert.equal(saved.draft.note, exported.settings.draft.note);
   } finally {
     await clean.close();
   }
@@ -635,12 +641,12 @@ async function exportSnapshotPriorities(context) {
   const stored = await read(b);
   const regular = await downloadJSON(b, b.locator('#export'));
   assert.deepEqual(regular.history, stored.history);
-  assert.deepEqual(regular.draft, stored.draft);
-  assert.deepEqual(regular.editing, stored.editing);
-  assert.deepEqual(regular.catalog, stored.catalog);
-  assert.deepEqual(regular.templates, stored.templates);
-  assert.deepEqual(regular.legacySnapshot, stored.legacySnapshot);
-  assert.equal(regular.lastBackup, stored.backup);
+  assert.deepEqual(regular.settings.draft, stored.draft);
+  assert.deepEqual(regular.settings.editing, stored.editing);
+  assert.deepEqual(regular.settings.catalog, stored.catalog);
+  assert.deepEqual(regular.settings.templates, stored.templates);
+  assert.deepEqual(regular.settings.legacySnapshot, stored.legacySnapshot);
+  assert.equal(regular.settings.backup, stored.backup);
   await b.waitForFunction(async timestamp => (await Hybrid.db.read()).backup === timestamp, regular.exportedAt);
 
   // A competing writer advances the saved state; B still owns its local editor.
@@ -729,7 +735,7 @@ async function main() {
       context.setDefaultTimeout(8000);
       context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
       try {
-        await setup(context);
+        await setup(context, ['versionLifecycle', 'startupMigration'].includes(name));
         await suites[name](context);
         assert.deepEqual(errors, [], 'Uncaught browser errors');
         console.log('PASS ' + name);
