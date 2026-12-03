@@ -2,9 +2,14 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const c={window:{},crypto};vm.createContext(c);for(const file of ['data.js','timing.js','model.js','simple-stats.js']){vm.runInContext(fs.readFileSync(file,'utf8'),c);if(file==='data.js')c.Hybrid=c.window.Hybrid}
 const h=c.Hybrid,m=h.model,t=h.timing;
 assert.deepEqual(Array.from(h.sections,section=>section.id),['skill','lower','upper','capacity','anaerobic','endurance']);
-assert.equal(h.activeExerciseIds.length,16);
-assert.equal(h.catalogGroups.filter(group=>!group.additional).reduce((n,group)=>n+group.exerciseIds.length,0),10);
-assert.equal(h.catalogGroups.filter(group=>group.additional).reduce((n,group)=>n+group.exerciseIds.length,0),6);
+assert.equal(h.activeExerciseIds.length,18);
+assert.equal(h.catalogGroups.filter(group=>!group.additional).reduce((n,group)=>n+group.exerciseIds.length,0),11);
+assert.equal(h.catalogGroups.filter(group=>group.additional).reduce((n,group)=>n+group.exerciseIds.length,0),7);
+assert.equal(h.catalogGroupsForExercise(h.muscleUpId)[0].sectionId,'skill');
+assert.equal(h.blockForExercise(h.muscleUpId),'upper');
+assert.deepEqual(Array.from(h.recording.fields(h.recording.defaults[h.muscleUpId])),['reps','addedWeightKg']);
+assert.equal(h.blockForExercise('trap-bar-deadlift'),'lower');
+assert.notEqual(h.exerciseProfiles['trap-bar-deadlift'].id,h.exerciseProfiles.deadlift.id);
 assert.equal(h.recording.weightLabel(h.recording.defaults['lu-raise']),'Вес одного блина, кг');
 assert.deepEqual(Array.from(h.recording.fields(h.recording.defaults.burpee)),['reps','durationSec']);
 assert.equal(h.blockForExercise('kb-rotational-swing'),'anaerobic');
@@ -29,4 +34,4 @@ const five=structuredClone(old);five.sections.splice(3,0,{id:'anaerobic',exercis
 const active=m.empty();t.toggleBlock(active,'lower',0);t.toggleBlock(active,'upper',30000);assert.equal(t.total(active,'lower'),30);assert.equal(t.activeBlock(active),'upper');t.stopAll(active,60000);assert.equal(t.total(active,'upper'),30);
 assert.equal(m.template({id:'t',name:'Старый',createdAt:old.completedAt,workout:old}).workout.sections.find(s=>s.id==='strength').exercises[0].records[0].reps,5);
 const bad=structuredClone(old);bad.sections[1].id='unknown';assert.throws(()=>m.validate(bad));const missing=m.empty();missing.sections.pop();assert.throws(()=>m.validate(missing));
-console.log('PASS: six blocks, 10 main/6 additional exercises, Lu Raises/burpee fields, old four/five-block data preserved, unsplit old timers excluded and exclusive clocks.');
+console.log('PASS: six blocks, workout catalogue and stable IDs, Lu Raises/burpee fields, old four/five-block data and exclusive clocks.');

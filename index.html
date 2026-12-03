@@ -73,7 +73,7 @@
         </header>
         <section class="block-clock" aria-label="Таймер блока">
           <div class="timer-row">
-            <div id="timer-value" role="timer" aria-label="Время блока">0:00</div>
+            <div><span class="w3-clock-label">Время блока</span><div id="timer-value" role="timer" aria-label="Время блока">0:00</div></div>
             <button id="timer-toggle" class="primary" type="button">Старт</button>
           </div>
           <details>
@@ -84,12 +84,19 @@
           <p id="other-timer"></p>
         </section>
         <nav id="workspace-blocks" aria-label="Блоки тренировки"></nav>
+        <div id="workout-exercise-choice"></div>
+        <div id="workout-previous" hidden></div>
+        <div id="workout-preparation" class="workout-surface" hidden>
+          <strong>Подготовка</strong>
+          <p>Выбери упражнения. Таймер начнётся после старта блока.</p>
+        </div>
         <div id="block-reminder" hidden></div>
         <section class="group-panel" aria-label="Журнал блока">
           <div id="group-list" class="flow-list"></div>
           <div class="group-panel-head"><div class="block-add-actions">
             <button id="add-exercise" class="primary" type="button">+ Упражнение</button>
             <button id="add-group" class="secondary" type="button">+ Комплекс</button>
+            <button id="finish-block" class="text-button" type="button" hidden>Завершить блок</button>
           </div></div>
         </section>
         <form id="compact-entry" aria-label="Запись результата" hidden>
@@ -100,6 +107,13 @@
           <button id="compact-repeat" class="secondary" type="button" aria-label="Повторить подход" title="Повторить подход">↻</button>
           <fieldset id="compact-fields" aria-label="Поля результата"></fieldset>
           <button id="compact-save" class="primary" type="submit" aria-label="Записать" title="Записать">✓</button>
+          <button id="compact-fail" class="secondary" type="submit" hidden>× Неудачно</button>
+          <button id="compact-undo" class="text-button" type="button" hidden>↶ Отменить запись</button>
+          <div id="attempt-score" aria-live="polite" hidden></div>
+          <details id="compact-group" hidden>
+            <summary>Групповая запись</summary>
+            <button id="compact-save-group" class="secondary" type="submit">Записать группу</button>
+          </details>
           <p id="compact-status" class="muted" hidden></p>
         </form>
         <p id="record-feedback" class="visually-hidden" role="status"></p>

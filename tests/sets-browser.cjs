@@ -1,4 +1,4 @@
-const {openRecord,writeResult}=require('./log-ui.cjs');
+const {openRecord,writeResult,beginEntry}=require('./log-ui.cjs');
 const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 (async()=>{const root=process.cwd(),server=http.createServer((req,res)=>{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);const file=path.join(root,pathname==='/'?'index.html':pathname);if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return}fs.readFile(file,(err,data)=>{if(err){res.writeHead(404).end();return}res.setHeader('Content-Type',({'.js':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json'})[path.extname(file)]||'text/plain');res.end(data)})});await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;try{browser=await chromium.launch({channel:process.env.HYBRID_BROWSER||'chrome',headless:true, chromiumSandbox: true});const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);page.on('dialog',d=>d.accept());
@@ -12,16 +12,21 @@ const copyLast=async()=>{
 await open('skill');await add('Рывок штанги');
 assert.equal(await page.locator('.set-count,.attempt-toggle,.attempt-fields,.exercise-rpe').count(),0);
 assert.equal(await page.getByText('Тип подхода (необязательно)',{exact:true}).count(),0);
-assert.match(await rows.first().innerText(),/Пусто/);
+assert.equal(await rows.count(),0);
 await writeResult(page,{weightKg:60,reps:1});
 await copyLast();
 assert.equal(await rows.count(),2);
 assert.equal(await rows.last().locator('td').first().innerText(),'60');
+const deletedId=await rows.last().getAttribute('data-record');
 await openRecord(page,rows.last());await editor.locator('#record-delete').click();
+await page.getByText('Запись удалена.',{exact:false}).waitFor();
 assert.equal(await rows.count(),1);
+const persisted=(await page.evaluate(()=>Hybrid.db.read())).draft.sections.find(s=>s.id==='skill').exercises[0].records;
+assert.equal(persisted.length,1);
+assert.notEqual(persisted[0].id,deletedId);
 
-await open('lower');await add('Становая тяга');
-assert.equal(await page.locator('#compact-fields [data-field=sets]').inputValue(),'1');
+await open('lower');await add('Становая тяга');await beginEntry(page);
+assert.equal(await page.locator('#compact-group [data-field=sets]').inputValue(),'1');
 await writeResult(page,{weightKg:80,reps:10,sets:3});
 await copyLast();
 await openRecord(page,rows.last());assert.equal(await setCount.inputValue(),'3');
@@ -30,6 +35,7 @@ await editor.locator('[data-field=reps]').fill('5');
 await setCount.fill('2');await editor.locator('#record-save').click();
 await page.waitForFunction(async()=>(await Hybrid.db.read()).draft.sections[1].exercises[0].records[1].sets===2);
 await page.reload();await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);await open('lower');
+await page.locator('#discard-gap').click();
 assert.equal(await rows.count(),2);
 assert.equal(await rows.first().locator('td').last().innerText(),'3');
 assert.equal(await rows.last().locator('td').last().innerText(),'2');

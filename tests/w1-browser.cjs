@@ -372,8 +372,17 @@ async function overlappingUndo(browser,url,failSave){
     },failSave);
     await page.locator('#toast .undo-button').click();
     await page.waitForFunction(()=>!!window.finishUndoA);
+    await page.evaluate(()=>{
+      const save=Hybrid.db.draft;
+      Hybrid.db.draft=async value=>{
+        Hybrid.db.draft=save;
+        await new Promise(resolve=>{window.finishDeleteB=resolve});
+        return save(value);
+      };
+    });
     await remove(1);
-    await page.locator('#toast .undo-button').evaluate(button=>{window.undoB=button});
+    assert(await page.evaluate(()=>document.querySelector('#toast .undo-button')===oldUndoA),
+      'queued deletion B does not announce success');
     await page.evaluate(()=>oldUndoA.click());
     await page.evaluate(()=>finishUndoA());
     if(failSave){
@@ -384,17 +393,21 @@ async function overlappingUndo(browser,url,failSave){
         .some(copy=>copy.value.draft.sections.find(s=>s.id==='lower')
           .exercises[0].records.map(r=>r.id).join(',')==='A'));
       assert(await page.locator('#workout-date').isDisabled());
-    }else{
-      await page.waitForFunction(async()=>(await Hybrid.db.read()).draft.sections
-        .find(s=>s.id==='lower').exercises[0].records.map(r=>r.id).join(',')==='A');
-    }
-    assert(await page.evaluate(()=>document.querySelector('#toast .undo-button')===undoB),
-      'completion A preserves notification and Undo B');
-    assert.match(await page.locator('#toast').innerText(),/Запись удалена/);
-    if(failSave){
+      assert(await page.evaluate(()=>!window.finishDeleteB&&document.querySelector('#toast .undo-button')===oldUndoA),
+        'failed A blocks deletion B and its success notice');
       await page.locator('#toast .undo-button').evaluate(button=>button.click());
       assert.deepEqual((await snapshot(page)).draft,before.draft,'failed A keeps writes blocked');
     }else{
+      await page.waitForFunction(()=>!!window.finishDeleteB);
+      assert.equal(await page.locator('#toast .undo-button').count(),0,'B has no undo before its write');
+      await page.evaluate(()=>finishDeleteB());
+      await page.waitForFunction(async()=>(await Hybrid.db.read()).draft.sections
+        .find(s=>s.id==='lower').exercises[0].records.map(r=>r.id).join(',')==='A');
+      await page.waitForFunction(()=>{
+        const undo=document.querySelector('#toast .undo-button');
+        return undo&&undo!==oldUndoA;
+      });
+      assert.match(await page.locator('#toast').innerText(),/Запись удалена/);
       await page.locator('#toast .undo-button').click();
       await page.getByText('Запись восстановлена.',{exact:true}).waitFor();
       const saved=await snapshot(page);
@@ -403,7 +416,7 @@ async function overlappingUndo(browser,url,failSave){
       await open(page,url);
       assert.deepEqual((await snapshot(page)).draft,saved.draft);
     }
-    console.log('PASS: overlapping Undo A/B with '+(failSave?'failed A, preserved B notice and fail-closed archive':'successful A and durable Undo B'));
+    console.log('PASS: overlapping Undo A/B with '+(failSave?'failed A, no false B notice and fail-closed archive':'successful A and durable Undo B'));
   }finally{await context.close()}
 }
 

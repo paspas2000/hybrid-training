@@ -140,6 +140,8 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
 
    for(const width of widths){
     await page.setViewportSize({width,height:844});
+    await page.waitForFunction(()=>Number.parseFloat(document.documentElement.style.getPropertyValue('--entry-height'))===
+     Math.ceil(document.querySelector('#compact-entry').getBoundingClientRect().height));
     const layout=await page.evaluate(()=>{
      const scroll=document.scrollingElement;
      scroll.scrollTop=scroll.scrollHeight;

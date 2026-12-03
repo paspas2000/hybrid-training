@@ -24,6 +24,8 @@ await additional.locator('summary').click();
 assert(await additional.locator('[data-exercise-id=zercher-squat]').isVisible());
 await page.locator('#close-picker').click();
 await open('upper');await add('lu-raise','Lu Raises');
+await page.locator('#timer-toggle').click();
+await page.locator('#compact-entry').waitFor();
 assert((await page.locator('.log-table').innerText()).includes('Вес одного блина, кг'));
 await page.locator('.exercise-title .exercise-settings > summary').click();
 await page.locator('.exercise').getByRole('button',{name:'Убрать Подъём блинов через стороны (Lu Raises)',exact:true}).click();
@@ -59,7 +61,9 @@ assert.deepEqual(await swing.locator('.record-row td').allTextContents(),['12','
 await screenshot('block-e');
 await open('skill');
 await add('barbell-snatch','Рывок штанги');
+await page.locator('#back-blocks').click();
 await page.locator('#workout-date').fill('2026-11-05');
+await open('skill');
 await writeResult(page,{weightKg:60,reps:3});
 await writeResult(page,{weightKg:90,reps:0});
 await page.locator('#finish').click();

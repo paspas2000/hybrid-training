@@ -275,6 +275,9 @@ window.Hybrid = {
     secondaryQualities: h.exerciseQualities[rotationalSwing].secondary
   });
   addExercise('trap-bar-deadlift', 'Тяга трэп-грифа', 'strength', 'deadlift', {...h.recording.defaults.deadlift});
+  const muscleUpId = h.muscleUpId = 'custom:44b3a432-e485-4ea8-b599-2f78438b2a8b';
+  addExercise(muscleUpId, 'Выход силой', 'skill', 'pullup', {...h.recording.defaults.pullup});
+  h.bodyweightIds.push(muscleUpId);
   addExercise('dumbbell-press', 'Жим гантелей стоя', 'strength', 'kb-press', {...h.recording.defaults['kb-press'], equipment: 'dumbbell', implements: 2});
   addExercise('suitcase-carry', 'Перенос в одной руке', 'capacity', 'farmer', {...h.recording.defaults.farmer, implements: 1});
   for (const id of ['suitcase-carry', 'shoulder-carry']) {
@@ -379,9 +382,9 @@ window.Hybrid = {
   ];
   h.legacySections = [{...oldStrength, title: 'Сила — старые записи'}];
   h.catalogGroups = [
-    {id: 'power', title: 'Основные', sectionId: 'skill', exerciseIds: ['barbell-snatch', 'clean-and-jerk']},
+    {id: 'power', title: 'Основные', sectionId: 'skill', exerciseIds: ['barbell-snatch', 'clean-and-jerk', h.muscleUpId]},
     {id: 'lower-main', title: 'Основные', sectionId: 'lower', exerciseIds: ['front-squat', 'deadlift']},
-    {id: 'lower-extra', title: 'Дополнительные', sectionId: 'lower', additional: true, exerciseIds: ['zercher-squat', 'romanian-deadlift']},
+    {id: 'lower-extra', title: 'Дополнительные', sectionId: 'lower', additional: true, exerciseIds: ['zercher-squat', 'romanian-deadlift', 'trap-bar-deadlift']},
     {id: 'upper-main', title: 'Основные', sectionId: 'upper', exerciseIds: ['press', 'bench', 'pullup']},
     {id: 'upper-extra', title: 'Дополнительные', sectionId: 'upper', additional: true, exerciseIds: ['row', lu]},
     {id: 'applied', title: 'Основные', sectionId: 'capacity', exerciseIds: ['farmer']},
@@ -401,6 +404,6 @@ window.Hybrid = {
     main: h.catalogGroups.filter(group => group.sectionId === section.id && !group.additional).flatMap(group => group.exerciseIds),
     additional: h.catalogGroups.filter(group => group.sectionId === section.id && group.additional).flatMap(group => group.exerciseIds)
   }]));
-  h.blockForExercise = id => h.catalogGroupsForExercise(id)[0]?.sectionId || (lowerSet.has(id) ? 'lower' : 'upper');
+  h.blockForExercise = id => id === h.muscleUpId ? 'upper' : h.catalogGroupsForExercise(id)[0]?.sectionId || (lowerSet.has(id) ? 'lower' : 'upper');
   h.attemptExerciseIds = ['barbell-snatch', 'clean-and-jerk'];
 })();

@@ -1,4 +1,4 @@
-const {openRecord}=require('./log-ui.cjs');
+const {openRecord,beginEntry}=require('./log-ui.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const http = require('node:http');
@@ -75,6 +75,8 @@ const extras = [
    if(await chip.isVisible())await chip.click();
    else await page.locator('#quick-blocks [data-section='+id+']').click();
    assert.equal(await chip.getAttribute('aria-pressed'),'true');
+   await beginEntry(page);
+   await select.waitFor();
    assert(await select.isEnabled(),'Селектор должен быть доступен после открытия блока '+id);
    await select.selectOption('fixture-'+exercise);
   }
@@ -107,6 +109,7 @@ const extras = [
    assert.deepEqual(await panel.locator('[data-field]').evaluateAll(nodes=>nodes.map(node=>node.dataset.field).sort()),Object.keys(item.fields).sort());
    if(item.id==='farmer')assert.match(await field('weightKg').locator('..').innerText(),/Вес одной гири, кг/);
    if(item.id==='run')assert.match(await field('distanceM').locator('..').innerText(),/Дистанция, м/);
+   if(item.fields.sets)await panel.locator('#compact-group summary').click();
    for(const [key,value] of Object.entries(item.fields))await field(key).fill(value);
    if(item.id==='front-squat'){
     await open('skill','explosive-pushup');
@@ -126,7 +129,7 @@ const extras = [
       return {fit:scroll.scrollWidth<=innerWidth&&entry.left>=0&&entry.right<=innerWidth,
        clearance:entry.top-tools.bottom,dockGap:dock.top-entry.bottom,
        size:[...document.querySelectorAll('#group-list .log-edit,#compact-exercise,#compact-fields input,#compact-save,#compact-repeat')]
-        .every(node=>{const box=node.getBoundingClientRect();return box.width>=44&&box.height>=44})};
+        .every(node=>{const box=node.getBoundingClientRect();return (box.width===0&&box.height===0)||box.width>=44&&box.height>=44})};
      });
      assert(geometry.fit&&geometry.clearance>=8&&geometry.dockGap>=4&&geometry.size,JSON.stringify({width,...geometry}));
     }
@@ -134,7 +137,11 @@ const extras = [
    }
    await page.evaluate(()=>window.scrollTo(0,0));
    await page.screenshot({path:path.join(output,`hybrid-compact-${item.file}.png`),animations:'disabled',scale:'css'});
-   await panel.locator('#compact-save').click();
+   await page.waitForFunction(()=>!document.querySelector('#compact-entry').hasAttribute('data-saving'));
+   if(item.block==='lower'&&!await panel.locator('#compact-group').evaluate(details=>details.open)){
+    await panel.locator('#compact-group summary').click();
+   }
+   await panel.locator(item.block==='lower'?'#compact-save-group':'#compact-save').click();
    const savedIds=await stored(item.id,item.saved,4);
    assert.deepEqual(savedIds.slice(0,3),sampleIds);
    assert(!sampleIds.includes(savedIds[3]));
@@ -143,8 +150,10 @@ const extras = [
   }
   await open('lower','front-squat');
   assert.equal(await field('weightKg').inputValue(),'60');
-  await panel.locator('#compact-repeat').click();
-  const barbellIds=await stored('front-squat',cases[0].saved,5);
+  await page.waitForFunction(()=>!document.querySelector('#compact-entry').hasAttribute('data-saving'));
+  await panel.locator('#compact-save').click();
+  const repeated={...cases[0].saved};delete repeated.sets;
+  const barbellIds=await stored('front-squat',repeated,5);
   assert.equal(new Set(barbellIds).size,5);
   await assertRows(rowsFor('front-squat'),barbellIds);
   await field('weightKg').fill('66');
@@ -157,25 +166,29 @@ const extras = [
   assert.equal(await firstBarbell.locator('td').nth(1).innerText(),'6');
   await openRecord(page,firstBarbell);
   await barbellEditor.locator('#record-delete').click();
+  await page.getByText('Запись удалена.',{exact:false}).waitFor();
   await assertRows(rowsFor('front-squat'),barbellIds.slice(1));
-  assert.deepEqual(await stored('front-squat',cases[0].saved,4),barbellIds.slice(1));
+  assert.deepEqual(await stored('front-squat',repeated,4),barbellIds.slice(1));
   await page.locator('#toast').getByRole('button',{name:'Вернуть',exact:true}).click();
   await assertRows(rowsFor('front-squat'),barbellIds);
-  assert.deepEqual(await stored('front-squat',cases[0].saved,5),barbellIds);
+  assert.deepEqual(await stored('front-squat',repeated,5),barbellIds);
   assert.equal(await field('weightKg').inputValue(),'66');
-  await page.reload();await waitReady();await open('lower','front-squat');
+  await page.reload();await waitReady();
+  if(await page.locator('#timer-recovery').isVisible())await page.locator('#discard-gap').click();
+  await open('lower','front-squat');
   await assertRows(rowsFor('front-squat'),barbellIds);
   assert.equal(await firstBarbell.locator('td').nth(1).innerText(),'6');
   for(const {block,id,fieldNames,round} of extras){
    await open(block,id);
    assert.deepEqual(await panel.locator('[data-field]').evaluateAll(nodes=>nodes.map(node=>node.dataset.field)),fieldNames);
    if(!round)continue;
-   assert.equal(await panel.locator('#compact-round').innerText(),'Круг 1');
+   assert.equal(await page.locator('#compact-round').innerText(),'Круг 1');
    assert.equal(await panel.locator('#compact-repeat').isVisible(),false);
    await field('durationSec').fill('1:90');
    assert.equal(await field('durationSec').evaluate(input=>input.checkValidity()),false);
    await field('durationSec').fill('0:31');
    await field('weightKg').fill('16');
+   await page.waitForFunction(()=>!document.querySelector('#compact-entry').hasAttribute('data-saving'));
    await panel.locator('#compact-save').click();
    assert.deepEqual(await stored(id,{circuitRound:1,weightKg:16,durationSec:31}),['record-loaded-hold']);
    await assertRows(roundRows,['record-loaded-hold']);

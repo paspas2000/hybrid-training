@@ -3,9 +3,24 @@ async function openRecord(page,row=page.locator('.record-row').first()){
  return page.locator('#record-editor');
 }
 async function writeResult(page,values){
- for(const [key,value] of Object.entries(values)){
-  await page.locator('#compact-fields [data-field='+key+']').fill(String(value));
+ await beginEntry(page);
+ const grouped=Number(values.sets)>1&&await page.locator('#compact-group').isVisible();
+ const failed=String(values.reps)==='0'&&await page.locator('#compact-fail').isVisible();
+ if(grouped&&!await page.locator('#compact-group').evaluate(details=>details.open)){
+  await page.locator('#compact-group summary').click();
  }
- await page.locator('#compact-save').click();
+ for(const [key,value] of Object.entries(values)){
+  if(key==='reps'&&failed)continue;
+  await page.locator('#compact-entry [data-field='+key+']').fill(String(value));
+ }
+ // Allow consecutive deliberate submissions through the double-tap guard.
+ await page.waitForFunction(()=>!document.querySelector('#compact-entry').hasAttribute('data-saving'));
+ await page.locator(grouped?'#compact-save-group':failed?'#compact-fail':'#compact-save').click();
 }
-module.exports={openRecord,writeResult};
+async function beginEntry(page){
+ if(await page.locator('#block-workspace[data-preparing]').isVisible()){
+  await page.locator('#timer-toggle').click();
+  await page.locator('#block-workspace[data-preparing]').waitFor({state:'hidden'});
+ }
+}
+module.exports={openRecord,writeResult,beginEntry};
