@@ -27,18 +27,27 @@
     checkJson(legacySnapshot, 2);
   }
 
-  function validate(value) {
+  function validateEnvelope(value, isConflict) {
     checkJson(value);
     fields(value, ['app', 'schemaVersion', 'kind', 'exportedAt', 'sourceRevision', 'history', 'settings', 'conflicts']);
-    if (value.app !== 'hybrid-training' || value.schemaVersion !== 9 || value.kind !== 'full') {
-      throw new Error('Нужен полный снимок «Гибрид» версии 9.');
+    if (value.app !== 'hybrid-training' || value.schemaVersion !== 9 ||
+        value.kind !== (isConflict ? 'conflict' : 'full')) {
+      throw new Error(isConflict ? 'Нужна конфликтная копия «Гибрид» версии 9.' : 'Нужен полный снимок «Гибрид» версии 9.');
+    }
+    if (isConflict && (!Array.isArray(value.conflicts) || value.conflicts.length)) {
+      throw new Error('Конфликтная копия не может содержать вложенные копии.');
     }
     if (!Number.isSafeInteger(value.sourceRevision) || value.sourceRevision < 0) throw new Error('Некорректная ревизия снимка.');
     time(value.exportedAt);
     const { settings } = value;
     fields(settings, [], settingsKeys);
     list(value.history, 10000, workout => Hybrid.model.validate(workout, true), workout => workout.id);
-    if (settings.draft != null) Hybrid.model.validate(settings.draft, false, true);
+    if (settings.draft != null) {
+      const draft = Hybrid.model.validate(settings.draft, false, true);
+      if (draft.lifecycle?.timerVersion === 1 && value.history.some(workout => workout.id === draft.lifecycle.sessionId)) {
+        throw new Error('Черновик уже присутствует в истории.');
+      }
+    }
     if (settings.editing != null) {
       // The target may have been deleted in another tab. Preserve the orphan as recovery evidence.
       Hybrid.backup.validateEditing(settings.editing);
@@ -52,13 +61,19 @@
     list(value.conflicts, 10000, copy => {
       fields(copy, ['id', 'value']);
       id(copy.id);
-      if (copy.value?.app !== 'hybrid-training' || copy.value.schemaVersion !== 8 || !Array.isArray(copy.value.history)) {
+      const archive = copy.value;
+      const isV9 = archive?.schemaVersion === 9 && archive.kind === 'conflict' &&
+        Array.isArray(archive.conflicts) && !archive.conflicts.length;
+      if (archive?.app !== 'hybrid-training' || (archive.schemaVersion !== 8 && !isV9) || !Array.isArray(archive.history)) {
         throw new Error('Некорректная конфликтная копия.');
       }
       time(copy.value.exportedAt);
     }, copy => copy.id);
     return value;
   }
+
+  const validate = value => validateEnvelope(value, false);
+  const validateConflict = value => validateEnvelope(value, true);
 
   function build(snapshot, exportedAt) {
     const settings = {};
@@ -85,5 +100,5 @@
     return JSON.stringify(snapshot);
   }
 
-  Hybrid.fullBackup = { validate, build, parse, serialize, fingerprint, validateLegacyMetadata, maxBytes, settingsKeys };
+  Hybrid.fullBackup = { validate, validateConflict, build, parse, serialize, fingerprint, validateLegacyMetadata, maxBytes, settingsKeys };
 })();

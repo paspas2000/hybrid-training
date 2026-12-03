@@ -87,6 +87,7 @@
   const last=Date.parse(end+'T00:00:00Z');
   let recent=0,previous=0;
   for(const workout of history){
+   if(workout.lifecycle?.timerVersion===1&&h.historyFacts.onlyUnconfirmedTiming(workout))continue;
    const age=(last-Date.parse(workout.date+'T00:00:00Z'))/86400000;
    if(age>=0&&age<28)recent++;
    else if(age>=28&&age<56)previous++;

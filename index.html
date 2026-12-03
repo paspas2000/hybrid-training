@@ -16,6 +16,8 @@
   <script src="./data.js" defer></script>
   <script src="./db.js" defer></script>
   <script src="./timing.js" defer></script>
+  <script src="./timer-engine.js" defer></script>
+  <script src="./timer-session.js" defer></script>
   <script src="./storage-model.js" defer></script>
   <script src="./model.js" defer></script>
   <script src="./simple-stats.js" defer></script>
@@ -42,6 +44,15 @@
     <section id="today-view" class="view" aria-labelledby="today-title">
       <div class="session-heading"><h1 id="today-title">Тренировка</h1></div>
       <div class="session-bar"><label class="date-label">Дата <input id="workout-date" type="date" required aria-label="Дата тренировки"></label><span id="save-state" role="status">Загрузка…</span></div>
+      <p id="workout-clock" role="timer" aria-label="Время тренировки" hidden></p>
+      <form id="timer-recovery" class="notice" hidden>
+        <p>Отсчёт прерван. Укажи длительность неподтверждённого интервала или исключи его.</p>
+        <p id="recovery-checkpoint"></p>
+        <label>Длительность (мин:сек или секунды)<input id="recovery-duration" type="text" inputmode="decimal"></label>
+        <button type="submit" class="primary">Подтвердить время</button>
+        <button id="discard-gap" type="button" class="secondary">Исключить интервал</button>
+        <p id="timer-recovery-error" role="alert"></p>
+      </form>
       <div id="dashboard-summary" class="dashboard-summary" hidden>
         <div class="dashboard-summary-details" role="status">
           <span class="dashboard-summary-state">Тренировка в процессе</span>

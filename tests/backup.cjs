@@ -58,13 +58,16 @@ function callerSnapshot(app,branch){
   for(const [key,value] of Object.entries({history:data.history,draft:data.draft,editing:data.editing,catalog:data.catalog,templates:data.templates,backup:data.lastBackup,legacySnapshot:data.legacySnapshot})){
     Object.defineProperty(advancingStored,key,{get(){tick+=50;return value}});
   }
-  const sandbox={Hybrid:ctx.Hybrid,clone:advancingClone,model:{empty:()=>{tick+=50;return draft}},stored:advancingStored,data:advancingStored,history:data.history,draft,editingWorkoutId:'workout-1',editingOriginalDraft:draft,catalog:data.catalog,templates:data.templates,legacySnapshot:data.legacySnapshot,editingState:()=>copy(session),Date:class{toISOString(){return String(tick)}}};
+  const sandbox={Hybrid:ctx.Hybrid,clone:advancingClone,model:{empty:()=>{tick+=50;return draft}},stored:advancingStored,data:advancingStored,history:data.history,draft,editingWorkoutId:'workout-1',editingOriginalDraft:draft,catalog:data.catalog,templates:data.templates,legacySnapshot:data.legacySnapshot,editingState:()=>copy(session),timerConflictDraft:()=>draft,db:{revision:()=>1},hasV3Workouts:()=>false,Date:class{toISOString(){return String(tick)}}};
   let code;
   if(branch==='local'){
-    code=app.slice(app.indexOf('function localBackup(){'),app.indexOf('function downloadBackup(',app.indexOf('function localBackup(){')))+';localBackup()';
+    const begin=app.includes('function conflictBackup(')?app.indexOf('function conflictBackup('):app.indexOf('function localBackup(){');
+    const end=app.includes('const downloadableBackup')?app.indexOf('const downloadableBackup'):app.indexOf('function downloadBackup(',begin);
+    code=app.slice(begin,end)+';localBackup()';
   }else if(branch==='recovery'){
     const begin=app.indexOf('if(JSON.stringify(base)!==JSON.stringify(session.base)){')+'if(JSON.stringify(base)!==JSON.stringify(session.base)){'.length;
-    code=app.slice(begin,app.indexOf('await db.saveConflict',begin))+';preserved';
+    const helper=app.includes('function conflictBackup(')?app.slice(app.indexOf('function conflictBackup('),app.indexOf('function localBackup(){')):'';
+    code=helper+app.slice(begin,app.indexOf('await db.saveConflict',begin))+';preserved';
   }else{
     const marker='try{stored=await db.read()}catch(error){storageError(error);return}';
     const begin=app.indexOf(marker)+marker.length;

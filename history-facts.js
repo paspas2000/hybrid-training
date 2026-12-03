@@ -59,14 +59,23 @@
     for (const [id, timing] of Object.entries(workout.sectionTiming || {})) {
       if (timing.startedAt || !Number.isFinite(timing.elapsedSec)) continue;
       measured.set(id, timing.elapsedSec);
-      if (timing.elapsedSec > 0) noteBlock(id);
+      if (timing.elapsedSec > 0 && Hybrid.timing.countsAsPerformed(workout, id)) noteBlock(id);
     }
     const overlapping = measured.has('strength') && (measured.has('lower') || measured.has('upper')) ||
       (workout.legacyLayout === 'four' || workout.legacyBlockLayout) && measured.has('capacity') && measured.has('anaerobic');
-    const total = !overlapping && measured.size && [...performed].every(id => measured.has(id))
+    const lifecycle = workout.schemaVersion === 3 ? workout.lifecycle : undefined;
+    const totalIncomplete = lifecycle?.elapsedIncomplete === true;
+    const total = lifecycle ? (totalIncomplete && lifecycle.elapsedMs === 0 ? null : lifecycle.elapsedMs / 1000)
+      : !overlapping && measured.size && [...performed].every(id => measured.has(id))
       ? [...measured.values()].reduce((sum, time) => sum + time, 0) : null;
-    return { blocks: sections.filter(section => ids.has(section.id)), total, measured };
+    return { blocks: sections.filter(section => ids.has(section.id)), total, totalIncomplete, measured };
   }
 
-  Hybrid.historyFacts = { groupMembers, historyBlockId, historyFacts, lastMeasuredRecord };
+  function onlyUnconfirmedTiming(workout) {
+    return workout.lifecycle?.timerVersion === 1 &&
+      ['anaerobic', 'endurance'].some(id => workout.sectionTiming?.[id]?.elapsedSec !== undefined) &&
+      !historyFacts(workout).blocks.length;
+  }
+
+  Hybrid.historyFacts = { onlyUnconfirmedTiming, groupMembers, historyBlockId, historyFacts, lastMeasuredRecord };
 })();

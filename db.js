@@ -175,6 +175,7 @@
     const task = writes.then(async () => {
       const expected = snapshotRevision === undefined ? revision : snapshotRevision;
       if (!validRevision(expected)) throw new Error('Ревизия хранилища не загружена.');
+      const opened = connection;
       const next = await transaction([...new Set([...stores, 'settings'])], 'readwrite', tx => {
         const settings = tx.objectStore('settings');
         const request = settings.get(revisionKey);
@@ -196,6 +197,7 @@
         };
         return () => expected + 1;
       }, exportMarker);
+      if (connection !== opened) throw new Error('Соединение с хранилищем изменилось. Загрузи актуальные данные.');
       revision = next;
     });
     writes = task.catch(() => {});
@@ -234,11 +236,72 @@
       };
     });
   }
+  function finish(workout) {
+    return write(['history', 'settings'], tx => {
+      const history = tx.objectStore('history'), settings = tx.objectStore('settings');
+      const sessionId = workout.lifecycle?.timerVersion === 1 ? workout.lifecycle.sessionId : null;
+      const current = sessionId ? settings.get('draft') : null;
+      const existing = history.get(workout.id);
+      existing.onsuccess = () => {
+        try {
+          if (sessionId && (workout.id !== sessionId || workout.lifecycle.state !== 'finished')) {
+            throw Error('Некорректное завершение тренировки.');
+          }
+          if (existing.result && JSON.stringify(existing.result) === JSON.stringify(workout)) {
+            throw Object.assign(new Error('Тренировка уже сохранена.'), { code: 'ALREADY_FINISHED' });
+          }
+          const lifecycle = current?.result?.lifecycle;
+          if (existing.result || sessionId && (lifecycle?.sessionId !== sessionId ||
+              lifecycle.timerVersion !== 1 || lifecycle.state === 'recoveryRequired')) {
+            throw Error('Сохранённый черновик не соответствует завершаемой тренировке.');
+          }
+          history.add(workout);
+          settings.delete('draft');
+        } catch (error) { tx.operationError = error; tx.abort(); }
+      };
+    }).catch(error => {
+      if (error.code === 'ALREADY_FINISHED') return { alreadyFinished: true };
+      throw error;
+    });
+  }
+
+  const draftSessionId = draft => draft?.lifecycle?.timerVersion === 1 ? draft.lifecycle.sessionId : null;
+  const draftIdConflict = () => Object.assign(
+    new Error('Тренировка с ID активного черновика уже есть в истории или импортируемом файле.'),
+    { code: 'DRAFT_ID_CONFLICT' }
+  );
+
+  function checkedRequest(tx, request, apply) {
+    request.onsuccess = () => {
+      try { apply(request.result); }
+      catch (error) { tx.operationError = error; tx.abort(); }
+    };
+  }
+
+  function checkRestoredDraft(tx, draft, apply) {
+    const sessionId = draftSessionId(draft);
+    if (!sessionId) { apply(); return; }
+    checkedRequest(tx, tx.objectStore('history').get(sessionId), existing => {
+      if (existing) throw draftIdConflict();
+      apply();
+    });
+  }
+
+  function restoreDraft(draft, archiveId, archive) {
+    return write(stores, tx => checkRestoredDraft(tx, draft, () => {
+      const settings = tx.objectStore('settings');
+      settings.add(archive, conflictPrefix + archiveId);
+      settings.put(draft, 'draft');
+    }));
+  }
+
   Hybrid.db = {
     open,
     upgrade,
     restore,
+    restoreDraft,
     version: () => connection?.version,
+    revision: () => revision,
     snapshot: () => transaction(stores, 'readonly', tx => snapshotRequests(tx).result),
     adoptRevision,
     read: () => transaction(['history', 'settings'], 'readonly', tx => {
@@ -254,26 +317,34 @@
       return () => ({ history: history.result, draft: draft.result, backup: backup.result, editing: editing.result, catalog: catalog.result, templates: templates.result, legacySnapshot: legacySnapshot.result, revision: storedRevision.result === undefined ? 0 : storedRevision.result });
     }),
     draft: value => write(['settings'], tx => tx.objectStore('settings').put(value, 'draft')),
-    finish: workout => write(['history', 'settings'], tx => {
-      tx.objectStore('history').add(workout);
-      tx.objectStore('settings').delete('draft');
-    }),
+    finish,
     updateWorkout: workout => write(['history','settings'], tx => {tx.objectStore('history').put(workout);tx.objectStore('settings').delete('editing')}),
     editing: (value, snapshotRevision) => write(['settings'],tx=>value?tx.objectStore('settings').put(value,'editing'):tx.objectStore('settings').delete('editing'),false,snapshotRevision),
     deleteWorkout: id => write(['history'], tx => tx.objectStore('history').delete(id)),
-    import: (history, draft, catalog, templates, extra={}) => write(['history', 'settings'], tx => {
-      history.forEach(workout => tx.objectStore('history').add(workout));
-      for(const correction of extra.corrections||[]){
-        const request=tx.objectStore('history').get(correction.before.id);
-        request.onsuccess=()=>{try{
-          if(correction.before.id!==correction.after.id||!request.result||JSON.stringify(Hybrid.model.validate(request.result,true))!==JSON.stringify(correction.before))throw Error('Тренировка изменилась после проверки файла. Исправления не применены.');
-          tx.objectStore('history').put(correction.after);
-        }catch(error){tx.operationError=error;tx.abort()}};
-      }
-      if (draft) tx.objectStore('settings').put(draft, 'draft');
-      if (catalog) tx.objectStore('settings').put(catalog, 'catalog');
-      if (templates) tx.objectStore('settings').put(templates, 'templates');
-      for(const key of ['editing','legacySnapshot','backup'])if(extra[key]!=null)tx.objectStore('settings').put(extra[key],key);
+    import: (history, draft, catalog, templates, extra={}) => write(stores, tx => {
+      const workouts = tx.objectStore('history'), settings = tx.objectStore('settings');
+      const corrections = extra.corrections || [];
+      const incomingIds = new Set([...history.map(workout => workout.id), ...corrections.map(({after}) => after.id)]);
+      const apply = () => {
+        history.forEach(workout => workouts.add(workout));
+        for (const correction of corrections) {
+          checkedRequest(tx, workouts.get(correction.before.id), existing => {
+            if (correction.before.id !== correction.after.id || !existing ||
+                JSON.stringify(Hybrid.model.validate(existing, true)) !== JSON.stringify(correction.before)) {
+              throw Error('Тренировка изменилась после проверки файла. Исправления не применены.');
+            }
+            workouts.put(correction.after);
+          });
+        }
+        if (draft) settings.put(draft, 'draft');
+        if (catalog) settings.put(catalog, 'catalog');
+        if (templates) settings.put(templates, 'templates');
+        for (const key of ['editing', 'legacySnapshot', 'backup']) if (extra[key] != null) settings.put(extra[key], key);
+      };
+      checkedRequest(tx, settings.get('draft'), current => {
+        if (incomingIds.has(draftSessionId(current)) || incomingIds.has(draftSessionId(draft))) throw draftIdConflict();
+        checkRestoredDraft(tx, draft, apply);
+      });
     }),
     backup: value => {
       if (recoveryMode) Hybrid.storageModel.time(value);

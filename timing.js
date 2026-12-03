@@ -26,6 +26,8 @@
   if (id === 'capacity' && (workout.legacyLayout === 'four' || workout.legacyBlockLayout)) return null;
   return total(workout, id, now);
  }
- const has=w=>Object.keys(w.sectionTiming||{}).length>0;
- Hybrid.timing={validate,total,active,stopAll,toggle,set,has,blockTotal,activeBlock,toggleBlock,setBlock,statTotal};
+ const has=w=>Object.keys(w.sectionTiming||{}).length>0||
+  w.lifecycle?.timerVersion===1&&(w.lifecycle.elapsedMs>0||['running','recoveryRequired'].includes(w.lifecycle.state));
+ const countsAsPerformed=(w,id)=>w.lifecycle?.timerVersion!==1||!['anaerobic','endurance'].includes(id);
+ Hybrid.timing={countsAsPerformed,validate,total,active,stopAll,toggle,set,has,blockTotal,activeBlock,toggleBlock,setBlock,statTotal};
 })();

@@ -37,14 +37,27 @@
     if (Object.values(out.sectionTiming || {}).some(clock => clock.startedAt)) fail('активная метка старого таймера');
     out.schemaVersion = 3;
     if (lifecycle !== undefined) {
-      fields(lifecycle, ['sessionId', 'state', 'elapsedMs'], ['activeBlock', 'startedAt', 'checkpointAt']);
+      fields(lifecycle, ['sessionId', 'state', 'elapsedMs'], ['activeBlock', 'startedAt', 'checkpointAt', 'timerVersion', 'elapsedIncomplete']);
       id(lifecycle.sessionId);
       member(lifecycle.state, completed ? ['finished'] : ['idle', 'running', 'paused', 'recoveryRequired']);
       duration(lifecycle.elapsedMs);
-      if (lifecycle.activeBlock !== undefined) member(lifecycle.activeBlock, Hybrid.sections.map(section => section.id));
+      if (lifecycle.activeBlock !== undefined) {
+        const sections = lifecycle.timerVersion === 1 && lifecycle.state === 'recoveryRequired'
+          ? [...Hybrid.sections, ...Hybrid.legacySections] : Hybrid.sections;
+        member(lifecycle.activeBlock, sections.map(section => section.id));
+      }
       for (const key of ['startedAt', 'checkpointAt']) if (lifecycle[key] !== undefined) time(lifecycle[key]);
       if ((lifecycle.state === 'running') !== (lifecycle.startedAt !== undefined) ||
         completed && lifecycle.activeBlock !== undefined) fail('активная тренировка');
+      if (lifecycle.elapsedIncomplete !== undefined &&
+          (lifecycle.timerVersion !== 1 || lifecycle.elapsedIncomplete !== true)) fail('время тренировки');
+      if (lifecycle.timerVersion !== undefined) {
+        if (lifecycle.timerVersion !== 1 || intervalRuns !== undefined || runningRuns !== undefined ||
+            completed && source.id !== lifecycle.sessionId ||
+            ['running', 'paused', 'recoveryRequired'].includes(lifecycle.state) && lifecycle.checkpointAt === undefined ||
+            lifecycle.activeBlock !== undefined && (!['running', 'recoveryRequired'].includes(lifecycle.state) ||
+              !Object.hasOwn(out.sectionTiming ?? {}, lifecycle.activeBlock))) fail('снимок таймера');
+      }
       out.lifecycle = lifecycle;
     }
     const active = [];

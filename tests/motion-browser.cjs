@@ -68,11 +68,15 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
     await Hybrid.db.import(history,draft,[],[]);
    });
    await page.reload();await ready();
+   await page.evaluate(()=>{
+    const initial=Date.now();
+    Object.defineProperty(performance,'now',{value:()=>Date.now()-initial});
+   });
    await dock.click();
    assert.equal(await page.locator('#group-list thead th').first().innerText(),'№');
    assert.equal(await dock.isVisible(),false);
    await timer.click();
-   assert.equal(await timer.getAttribute('aria-pressed'),'true');
+   await page.waitForFunction(()=>document.querySelector('#timer-toggle').getAttribute('aria-pressed')==='true');
    await page.locator('#back-blocks').click();
    assert.equal(await dock.getAttribute('data-section'),'lower');
    assert.equal(await dock.getAttribute('data-running'),'');
@@ -92,7 +96,7 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    assert(await page.locator('#history-view').isVisible());
    await dock.click();
    await timer.click();
-   assert.equal(await timer.getAttribute('aria-pressed'),'false');
+   await page.waitForFunction(()=>document.querySelector('#timer-toggle').getAttribute('aria-pressed')==='false');
    await field('weightKg').fill('87.5');
    await field('reps').fill('6');
    await page.locator('#workspace-blocks [data-section=upper]').click();

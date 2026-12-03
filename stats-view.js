@@ -2,7 +2,7 @@
 
 (() => {
  const { sections, model } = Hybrid;
- const { historyBlockId } = Hybrid.historyFacts;
+ const { historyBlockId, historyFacts, onlyUnconfirmedTiming } = Hybrid.historyFacts;
 
  function create(view, { getHistory, getSortedHistory, getProfiles, el, fmt, dateLabel, plural, basisNames, blockId, matches }) {
   const $ = selector => view.querySelector(selector);
@@ -169,7 +169,7 @@
    const firstGridDate=start.toISOString().slice(0,10);
    let firstWorkoutDate=null, total=0;
    for(const workout of history){
-    if(workout.date>lastDate)continue;
+    if(workout.date>lastDate||onlyUnconfirmedTiming(workout))continue;
     total++;
     if(!firstWorkoutDate||workout.date<firstWorkoutDate)firstWorkoutDate=workout.date;
     if(workout.date>=firstGridDate)counts.set(workout.date,(counts.get(workout.date)||0)+1);
@@ -542,9 +542,12 @@
     for(const workout of workouts){
      const seconds=Hybrid.timing.statTotal(workout,section.id);
      if(seconds!==null){total+=seconds;measured++}
-     const performed=workout.sections.some(source=>source.exercises.some(exercise=>
-      blockId(source.id,exercise.exerciseId)===section.id&&exercise.records.some(model.isActual)));
-     if(performed||seconds>0)count++;
+     const timingCounts=Hybrid.timing.countsAsPerformed(workout,section.id);
+     const performed=timingCounts
+      ? workout.sections.some(source=>source.exercises.some(exercise=>
+         blockId(source.id,exercise.exerciseId)===section.id&&exercise.records.some(model.isActual)))
+      : historyFacts(workout).blocks.some(block=>block.id===section.id);
+     if(performed||timingCounts&&seconds>0)count++;
     }
     return {section,count,value:measured?total:null};
    });

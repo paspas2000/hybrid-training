@@ -166,7 +166,9 @@
     const box=el('section','','history-block');
     box.dataset.section=id;
     const title=items&&id==='capacity'&&combined?sectionTitle(workout,section):section.title;
-    box.append(el('h3',[title,time===undefined?'':model.formatDuration(time),effort?'RPE '+effort:''].filter(Boolean).join(' · '),'history-section'));
+    const timerOnly=!Hybrid.timing.countsAsPerformed(workout,id)&&!facts.blocks.some(block=>block.id===id);
+    const timeLabel=time===undefined?'':(timerOnly?'таймер ':'')+model.formatDuration(time);
+    box.append(el('h3',[title,timeLabel,effort?'RPE '+effort:''].filter(Boolean).join(' · '),'history-section'));
     box.append(...(items||[]));body.append(box);
    }
    body.append(...(buckets.get(undefined)||[]));
@@ -208,7 +210,9 @@
    renderCalendar();
    const query=search.value.trim().toLocaleLowerCase('ru-RU');
    const filtered=all.filter(({workout:w,facts})=>{
-    if(filter.date&&w.date!==filter.date||block.value&&!facts.blocks.some(section=>section.id===block.value))return false;
+    const hasBlock=!block.value||facts.blocks.some(section=>section.id===block.value)||
+     !Hybrid.timing.countsAsPerformed(w,block.value)&&facts.measured.has(block.value);
+    if(filter.date&&w.date!==filter.date||!hasBlock)return false;
     if(!query)return true;
     return [w.date,dateLabel(w.date),w.note,...w.sections.flatMap(section=>section.exercises.flatMap(exercise=>
      [exercise.name,exercise.variant,exercise.note,...exercise.records.map(record=>record.note)])),
@@ -227,7 +231,8 @@
     const date=el('time',dateLabel(w.date),'history-date');date.dateTime=w.date;
     head.append(date,historySignature(facts.blocks));
     const details=count(w)+' '+plural(count(w),['упражнение','упражнения','упражнений']);
-    head.append(el('span',details+(facts.total===null?'':' · '+model.formatDuration(facts.total)),'history-meta'));
+    const time=facts.total===null?'':(facts.totalIncomplete?'Учтённое время ':'')+model.formatDuration(facts.total);
+    head.append(el('span',details+(time?' · '+time:''),'history-meta'));
     const highlights=historyHighlights(w);
     if(highlights.children.length)head.append(highlights);
     const body=historyBody(w,facts),actions=el('div','','history-actions'),secondary=el('div','','history-secondary');

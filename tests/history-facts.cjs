@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const context = vm.createContext({ window: {} });
-for (const file of ['data', 'timing', 'model', 'coach', 'history-facts']) {
+for (const file of ['data', 'timing', 'model', 'coach', 'history-facts', 'simple-stats']) {
   vm.runInContext(fs.readFileSync(file + '.js', 'utf8'), context, { filename: file + '.js' });
   if (file === 'data') context.Hybrid = context.window.Hybrid;
 }
@@ -117,3 +117,21 @@ const analysis = coach.analyze([current], profiles, { start: date, end: date });
 assert.equal(analysis.patternDetails.get('rotation').sets, 3);
 assert.equal(analysis.patternDetails.get('antiLateralFlexion').sets, 2);
 console.log('PASS: history facts preserve legacy and current blocks, timer totals, recorded results, group order and catalog fallbacks.');
+
+const unconfirmed = {
+  ...model.empty(), date, schemaVersion: 3,
+  lifecycle: { timerVersion: 1, state: 'finished', sessionId: 'timed', elapsedMs: 125500 },
+  sectionTiming: { anaerobic: { elapsedSec: 30 }, endurance: { elapsedSec: 60 } }
+};
+assertFacts(unconfirmed, [], 125.5, [['anaerobic', 30], ['endurance', 60]]);
+assert.equal(context.Hybrid.simpleStats.activity([unconfirmed], date).recent, 0);
+const confirmed = { ...unconfirmed, sections: unconfirmed.sections.map(block =>
+  block.id === 'endurance' ? section(block.id, exercise('run', 'treadmill', [measurement])) : block
+) };
+assertFacts(confirmed, ['endurance'], 125.5, [['anaerobic', 30], ['endurance', 60]]);
+assert.equal(context.Hybrid.simpleStats.activity([confirmed], date).recent, 1);
+const incomplete = { ...unconfirmed, lifecycle: { ...unconfirmed.lifecycle, elapsedIncomplete: true } };
+assertFacts(incomplete, [], 125.5, [['anaerobic', 30], ['endurance', 60]]);
+assert.equal(historyFacts(incomplete).totalIncomplete, true);
+assertFacts({ ...incomplete, lifecycle: { ...incomplete.lifecycle, elapsedMs: 0 } }, [], null,
+  [['anaerobic', 30], ['endurance', 60]]);
