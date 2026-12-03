@@ -92,6 +92,33 @@
       phaseIndex: 0, phaseStarted: false, elapsedMs: 0, lastNowMs: null }), error: null };
   }
 
+  // The persistence adapter supplies a validated plan and contiguous facts.
+  // Restoring never consumes time or emits events, and invalidates old commands.
+  function restorePaused(plan, facts, elapsedMs, nowMs) {
+    const invalid = { state: null, error: 'INVALID_CHECKPOINT' };
+    if (!integer(nowMs) || !Array.isArray(plan) || !Array.isArray(facts) ||
+        plan.length > maxWorkPhases * 3 || facts.length >= plan.length ||
+        facts.length === 0 && elapsedMs === undefined) return invalid;
+    for (const [index, phase] of plan.entries()) {
+      if (phase?.id !== index || !['prepare', 'work', 'rest', 'transition'].includes(phase.kind) ||
+          !integer(phase.durationMs) || (phase.durationMs === 0) !== (phase.kind === 'transition')) return invalid;
+    }
+    for (const [index, fact] of facts.entries()) {
+      if (fact?.phaseId !== index || !['completed', 'skipped', 'interrupted'].includes(fact.status) ||
+          !integer(fact.elapsedMs) || fact.elapsedMs > plan[index].durationMs ||
+          (fact.status === 'completed') !== (fact.elapsedMs === plan[index].durationMs)) return invalid;
+    }
+    if (elapsedMs !== undefined && (!integer(elapsedMs) || elapsedMs >= plan[facts.length].durationMs)) return invalid;
+    const state = issue({
+      plan: Object.freeze(plan.map(phase => Object.freeze({ ...phase }))),
+      facts: Object.freeze(facts.map(fact => Object.freeze({ ...fact }))),
+      sessionToken: Object.freeze({}), phaseRevision: 0, globalRevision: 0,
+      finishCommandRevision: null, status: 'paused', phaseIndex: facts.length,
+      phaseStarted: elapsedMs !== undefined, elapsedMs: elapsedMs ?? 0, lastNowMs: nowMs
+    });
+    return { state, error: null };
+  }
+
   function timeError(state, nowMs) {
     if (!integer(nowMs)) return 'INVALID_TIME';
     if (state.lastNowMs !== null && nowMs < state.lastNowMs) return 'CLOCK_REGRESSION';
@@ -212,5 +239,5 @@
   }
 
   globalThis.Hybrid ??= {};
-  Hybrid.intervalEngine = Object.freeze({ create, transition, project });
+  Hybrid.intervalEngine = Object.freeze({ create, restorePaused, transition, project });
 })();

@@ -59,7 +59,7 @@
     db.createObjectStore('settings');
   }
 
-  function open({ recovery = false } = {}) {
+  function open({ recovery = false, protocol } = {}) {
     if (recoveryMode && !recovery) return deniedInRecovery();
     return withOpen(async () => {
       // A recovery entry cannot reopen this module with write permissions.
@@ -78,7 +78,7 @@
         if (old !== 0) throw new Error('База возникла в другой вкладке. Открой приложение снова.');
         createStores(db);
       });
-      if (!opened || ![2, 3].includes(opened.version) || recovery && opened.version !== 3) {
+      if (!opened || ![2, 3, ...(protocol === 4 ? [4] : [])].includes(opened.version) || recovery && opened.version < 3) {
         opened?.close();
         throw new Error('Эта версия хранилища не поддерживается. Для базы v1 сначала открой совместимую версию v2.');
       }
@@ -139,6 +139,56 @@
       connect(opened);
       return opened.version;
     });
+  }
+  function enableIntervals({ requireEmpty = false } = {}) {
+    if (recoveryMode) return deniedInRecovery();
+    return withOpen(async () => {
+      await writes;
+      if (connection?.version === 4) return;
+      if (connection?.version !== 3 || !validRevision(revision)) throw intervalProtocolError();
+      const previous = connection;
+      const expected = revision;
+      if (requireEmpty) {
+        const state = await transaction(stores, 'readonly', tx => snapshotRequests(tx).result);
+        if (connection !== previous || state.revision !== expected) throw intervalUpgradeConflict();
+        if (restoreOccupied(state)) throw restoreOccupiedError();
+      }
+      previous.close();
+      connection = undefined;
+      revision = undefined;
+      let upgraded = false;
+      const opened = await requestOpen(4, (old, db, tx, abort) => {
+        if (old !== 3) throw intervalProtocolError();
+        const settings = tx.objectStore('settings');
+        const snapshot = requireEmpty ? snapshotRequests(tx) : null;
+        const request = settings.get(revisionKey);
+        request.onsuccess = () => {
+          try {
+            const actual = request.result === undefined ? 0 : request.result;
+            if (actual !== expected || expected === Number.MAX_SAFE_INTEGER ||
+                snapshot && restoreOccupied(snapshot.result())) throw intervalUpgradeConflict();
+            settings.put(expected + 1, revisionKey);
+            upgraded = true;
+          } catch (error) { abort(error); }
+        };
+      });
+      if (!upgraded) {
+        opened.close();
+        throw intervalUpgradeConflict();
+      }
+      connect(opened);
+      adoptRevision(expected + 1);
+    });
+  }
+  function intervalProtocolError() {
+    return Error('Для интервальных данных требуется хранилище v4 и совместимый режим восстановления.');
+  }
+  function intervalUpgradeConflict() {
+    return Object.assign(Error('Хранилище изменилось до включения интервалов.'), { code: 'REVISION_CONFLICT' });
+  }
+  async function intervalWrite(required, operation) {
+    if (required && connection?.version !== 4) throw intervalProtocolError();
+    return operation();
   }
   function transaction(stores, mode, callback, exportMarker = false) {
     // Includes non-OCC conflict archive writes, which also use this primitive.
@@ -211,20 +261,23 @@
     if (key === 'preferences') return Object.keys(state[key]).length > 0;
     return true;
   }
+  function restoreOccupied(state) {
+    return state.history.length || state.conflicts.length || settingsKeys().some(key => hasUserSetting(state, key));
+  }
+  function restoreOccupiedError() {
+    return Object.assign(Error('Полное восстановление доступно только в пустой базе.'), { code: 'RESTORE_OCCUPIED' });
+  }
 
   function restore(snapshot) {
     if (recoveryMode) return deniedInRecovery();
-    if (connection?.version !== 3) return Promise.reject(new Error('Для восстановления JSON v9 нужна база v3.'));
+    if (!(connection?.version >= 3)) return Promise.reject(new Error('Для восстановления JSON v9 нужна база v3 или новее.'));
     const data = Hybrid.fullBackup.validate(snapshot);
-    return write(stores, tx => {
+    return intervalWrite(Hybrid.fullBackup.requiresIntervals(data), () => write(stores, tx => {
       const current = snapshotRequests(tx);
       current.done.onsuccess = () => {
         try {
           const state = current.result();
-          if (state.history.length || state.conflicts.length ||
-            settingsKeys().some(key => hasUserSetting(state, key))) {
-            throw Object.assign(new Error('Полное восстановление доступно только в пустой базе.'), { code: 'RESTORE_OCCUPIED' });
-          }
+          if (restoreOccupied(state)) throw restoreOccupiedError();
           const history = tx.objectStore('history'), settings = tx.objectStore('settings');
           for (const workout of data.history) history.add(workout);
           for (const key of settingsKeys()) {
@@ -234,10 +287,10 @@
           for (const copy of data.conflicts) settings.add(copy.value, conflictPrefix + copy.id);
         } catch (error) { tx.operationError = error; tx.abort(); }
       };
-    });
+    }));
   }
   function finish(workout) {
-    return write(['history', 'settings'], tx => {
+    return intervalWrite(Hybrid.fullBackup.mixed(workout), () => write(['history', 'settings'], tx => {
       const history = tx.objectStore('history'), settings = tx.objectStore('settings');
       const sessionId = workout.lifecycle?.timerVersion === 1 ? workout.lifecycle.sessionId : null;
       const current = sessionId ? settings.get('draft') : null;
@@ -252,14 +305,15 @@
           }
           const lifecycle = current?.result?.lifecycle;
           if (existing.result || sessionId && (lifecycle?.sessionId !== sessionId ||
-              lifecycle.timerVersion !== 1 || lifecycle.state === 'recoveryRequired')) {
+              lifecycle.timerVersion !== 1 || lifecycle.state === 'recoveryRequired' ||
+              current.result.intervalVersion !== workout.intervalVersion)) {
             throw Error('Сохранённый черновик не соответствует завершаемой тренировке.');
           }
           history.add(workout);
           settings.delete('draft');
         } catch (error) { tx.operationError = error; tx.abort(); }
       };
-    }).catch(error => {
+    })).catch(error => {
       if (error.code === 'ALREADY_FINISHED') return { alreadyFinished: true };
       throw error;
     });
@@ -288,6 +342,11 @@
   }
 
   function restoreDraft(draft, archiveId, archive) {
+    return intervalWrite(Hybrid.fullBackup.mixed(draft) || Hybrid.fullBackup.requiresIntervals(archive), () =>
+      saveDraftWithArchive(draft, archiveId, archive));
+  }
+  function saveDraftWithArchive(draft, archiveId, archive) {
+    Hybrid.fullBackup.checkArchiveProtocol(archive);
     return write(stores, tx => checkRestoredDraft(tx, draft, () => {
       const settings = tx.objectStore('settings');
       settings.add(archive, conflictPrefix + archiveId);
@@ -298,6 +357,7 @@
   Hybrid.db = {
     open,
     upgrade,
+    enableIntervals,
     restore,
     restoreDraft,
     version: () => connection?.version,
@@ -316,12 +376,17 @@
       const storedRevision = settings.get(revisionKey);
       return () => ({ history: history.result, draft: draft.result, backup: backup.result, editing: editing.result, catalog: catalog.result, templates: templates.result, legacySnapshot: legacySnapshot.result, revision: storedRevision.result === undefined ? 0 : storedRevision.result });
     }),
-    draft: value => write(['settings'], tx => tx.objectStore('settings').put(value, 'draft')),
+    draft: value => intervalWrite(Hybrid.fullBackup.mixed(value), () =>
+      write(['settings'], tx => tx.objectStore('settings').put(value, 'draft'))),
     finish,
-    updateWorkout: workout => write(['history','settings'], tx => {tx.objectStore('history').put(workout);tx.objectStore('settings').delete('editing')}),
-    editing: (value, snapshotRevision) => write(['settings'],tx=>value?tx.objectStore('settings').put(value,'editing'):tx.objectStore('settings').delete('editing'),false,snapshotRevision),
+    updateWorkout: workout => intervalWrite(Hybrid.fullBackup.mixed(workout), () =>
+      write(['history','settings'], tx => {tx.objectStore('history').put(workout);tx.objectStore('settings').delete('editing')})),
+    editing: (value, snapshotRevision) => intervalWrite(Hybrid.fullBackup.mixedSettings({editing:value}), () =>
+      write(['settings'],tx=>value?tx.objectStore('settings').put(value,'editing'):tx.objectStore('settings').delete('editing'),false,snapshotRevision)),
     deleteWorkout: id => write(['history'], tx => tx.objectStore('history').delete(id)),
-    import: (history, draft, catalog, templates, extra={}) => write(stores, tx => {
+    import: (history, draft, catalog, templates, extra={}) => intervalWrite(
+      history.some(Hybrid.fullBackup.mixed) || (extra.corrections || []).some(item => Hybrid.fullBackup.mixed(item.after)) ||
+      Hybrid.fullBackup.mixedSettings({draft,templates,editing:extra.editing}), () => write(stores, tx => {
       const workouts = tx.objectStore('history'), settings = tx.objectStore('settings');
       const corrections = extra.corrections || [];
       const incomingIds = new Set([...history.map(workout => workout.id), ...corrections.map(({after}) => after.id)]);
@@ -345,22 +410,27 @@
         if (incomingIds.has(draftSessionId(current)) || incomingIds.has(draftSessionId(draft))) throw draftIdConflict();
         checkRestoredDraft(tx, draft, apply);
       });
-    }),
+    })),
     backup: value => {
       if (recoveryMode) Hybrid.storageModel.time(value);
       return write(['settings'], tx => tx.objectStore('settings').put(value, 'backup'), true);
     },
     catalog: value => write(['settings'], tx => tx.objectStore('settings').put(value, 'catalog')),
-    templates: value => write(['settings'], tx => tx.objectStore('settings').put(value, 'templates')),
-    migrate: (history, draft, snapshot, snapshotRevision) => write(['history', 'settings'], tx => {
+    templates: value => intervalWrite(Hybrid.fullBackup.mixedSettings({templates:value}), () =>
+      write(['settings'], tx => tx.objectStore('settings').put(value, 'templates'))),
+    migrate: (history, draft, snapshot, snapshotRevision) => intervalWrite(
+      history.some(Hybrid.fullBackup.mixed) || Hybrid.fullBackup.mixed(draft), () => write(['history', 'settings'], tx => {
       const workouts = tx.objectStore('history'), settings = tx.objectStore('settings');
       history.forEach(workout => workouts.put(workout));
       if (draft) settings.put(draft, 'draft');
       settings.put(snapshot, 'legacySnapshot');
-    }, false, snapshotRevision),
+    }, false, snapshotRevision)),
     saveConflict: (id, value) => {
       if (typeof id !== 'string' || !id) return Promise.reject(new Error('Некорректный идентификатор конфликтной копии.'));
-      return transaction(['settings'], 'readwrite', tx => tx.objectStore('settings').put(value, conflictPrefix + id));
+      return intervalWrite(Hybrid.fullBackup.requiresIntervals(value), () => {
+        Hybrid.fullBackup.checkArchiveProtocol(value);
+        return transaction(['settings'], 'readwrite', tx => tx.objectStore('settings').put(value, conflictPrefix + id));
+      });
     },
     readConflicts: () => transaction(['settings'], 'readonly', tx => {
       const store = tx.objectStore('settings');

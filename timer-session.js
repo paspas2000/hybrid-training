@@ -1,11 +1,22 @@
 'use strict';
 (() => {
   const engine = Hybrid.timerEngine;
+  const intervals = Hybrid.intervalEngine;
+  const intervalBlock = 'anaerobic';
   const maxClockSkewMs = 5000;
   const maxRecoveryMs = 86400000;
   const controlled = workout => workout?.lifecycle?.timerVersion === 1;
   const stamp = ms => new Date(ms).toISOString();
   const fail = message => { throw new Error(message); };
+  const unfinishedRun = workout => {
+    const last = workout?.intervalVersion === 1 ? workout.intervalRuns.at(-1) : undefined;
+    return last?.status !== 'finished' ? last : undefined;
+  };
+  const saveRun = (workout, run) => {
+    const runs = workout.intervalVersion === 1 ? workout.intervalRuns : [];
+    return { ...workout, intervalVersion: 1,
+      intervalRuns: [...(runs.at(-1)?.id === run.id ? runs.slice(0, -1) : runs), run] };
+  };
 
   function lifecycle(sessionId, state, elapsedMs, metadata = {}) {
     return { timerVersion: 1, sessionId, state, elapsedMs, ...metadata };
@@ -15,6 +26,8 @@
     if (controlled(workout)) {
       if (workout.lifecycle.state !== 'running') return workout;
       const { startedAt, ...saved } = workout.lifecycle;
+      const run = unfinishedRun(workout);
+      if (run?.status === 'running') workout = saveRun(workout, { ...run, status: 'recoveryRequired' });
       return { ...workout, lifecycle: { ...saved, state: 'recoveryRequired' } };
     }
     const block = Hybrid.timing.active(workout);
@@ -35,7 +48,9 @@
     const { view, error } = engine.project(runtime.engineState, sample.mono);
     const monoDelta = sample.mono - runtime.reference.mono;
     const wallDelta = sample.wall - runtime.reference.wall;
-    if (error || monoDelta < 0 || wallDelta < 0 || Math.abs(monoDelta - wallDelta) > maxClockSkewMs) return null;
+    const intervalSample = runtime.interval?.sample;
+    if (error || monoDelta < 0 || wallDelta < 0 || Math.abs(monoDelta - wallDelta) > maxClockSkewMs ||
+        intervalSample && (sample.mono < intervalSample.mono || sample.wall < intervalSample.wall)) return null;
     return view;
   }
 
@@ -63,7 +78,7 @@
     };
   }
 
-  function transition(workout, runtime, type, blockId, sample, newId) {
+  function transitionClock(workout, runtime, type, blockId, sample, newId) {
     const saved = workout.lifecycle;
     if (saved?.state === 'recoveryRequired') fail('Сначала подтверди время прерванной тренировки.');
     const current = runtime || {
@@ -99,10 +114,110 @@
     };
   }
 
-  function checkpoint(workout, runtime, sample) {
+  function checkpointClock(workout, runtime, sample) {
     const view = project(runtime, sample);
     if (!view) return { workout: recoveredDraft(workout), runtime: null };
     return { workout: snapshot(workout, runtime, view, sample), runtime };
+  }
+
+  function intervalView(runtime, sample) {
+    return runtime?.interval && project(runtime, sample)
+      ? intervals.project(runtime.interval.state, sample.mono).view : null;
+  }
+
+  function intervalCommand(workout, runtime, type, sample, newId, config, save = true) {
+    const run = unfinishedRun(workout);
+    if (workout.lifecycle?.state === 'recoveryRequired' || runtime && !project(runtime, sample)) {
+      fail('Сначала подтверди время прерванной тренировки.');
+    }
+    if (type === 'start' ? run : !run) fail('Команда не соответствует состоянию интервальной серии.');
+    let active = runtime?.interval;
+    if (type === 'start') {
+      const { state, error } = intervals.create(config);
+      if (error) fail('Некорректный план интервалов.');
+      if (workout.intervalVersion === 1 && workout.intervalRuns.length >= 1000) fail('Достигнут предел числа серий.');
+      const id = newId();
+      if (workout.intervalRuns?.some(item => item.id === id)) fail('Повторяющийся ID серии.');
+      active = { id, state };
+    } else if (!active && run.status === 'paused') {
+      const plan = run.phases.map(phase => ({ ...phase, id: Number(phase.id) }));
+      const facts = run.results.map(result => ({
+        phaseId: Number(result.phaseId), status: result.status, elapsedMs: result.durationMs
+      }));
+      const { state, error } = intervals.restorePaused(plan, facts, run.openElapsedMs, sample.mono);
+      if (error) fail('Некорректная контрольная точка интервалов.');
+      active = { id: run.id, state };
+    }
+    if (!active || run && active.id !== run.id) fail('Интервальная серия требует восстановления.');
+    const { view } = intervals.project(active.state, sample.mono);
+    if (!view) fail('Время таймера требует подтверждения.');
+    const phaseCommand = type === 'tick' || type === 'skip';
+    const result = intervals.transition(active.state, {
+      type, sessionToken: view.sessionToken, expectedRevision: phaseCommand ? view.phaseRevision : view.globalRevision,
+      ...(phaseCommand ? { phaseId: view.phase.id } : {})
+    }, sample.mono);
+    if (result.error) fail('Не удалось изменить состояние интервалов: ' + result.error);
+    if (!result.changed && (type !== 'tick' || !save)) return { workout, runtime };
+
+    const next = intervals.project(result.state, sample.mono).view;
+    const nextInterval = { id: active.id, state: result.state, sample };
+    if (type === 'tick' && !save && !result.events.length && next.facts === view.facts) {
+      return { workout, runtime: { ...runtime, interval: nextInterval } };
+    }
+    const clock = project(runtime, sample);
+    let change = { workout, runtime };
+    if ((type === 'start' || type === 'resume') && next.status === 'running' && clock?.activeBlock !== intervalBlock) {
+      change = transitionClock(workout, runtime, 'toggle', intervalBlock, sample, newId);
+    } else if (view.status === 'running' && next.status !== 'running') {
+      change = transitionClock(workout, runtime, next.status === 'finished' ? 'finishBlock' : 'pause', intervalBlock, sample, newId);
+    } else if (runtime) {
+      change = checkpointClock(workout, runtime, sample);
+    }
+    if (change.runtime) change.runtime = { ...change.runtime, interval: next.status === 'finished' ? null : nextInterval };
+    const phases = run?.phases ?? next.plan.map(phase => ({ ...phase, id: String(phase.id) }));
+    const results = next.facts.map(fact => ({
+      phaseId: String(fact.phaseId), status: fact.status, durationMs: fact.elapsedMs
+    }));
+    change.workout = saveRun(change.workout, {
+      id: active.id, status: next.status, phases, results,
+      ...(next.phase ? {
+        phaseId: String(next.phase.id), checkpointAt: stamp(sample.wall),
+        ...(next.phaseStarted ? { openElapsedMs: next.confirmedElapsedMs } : {})
+      } : {})
+    });
+    return change;
+  }
+
+  function transition(workout, runtime, type, blockId, sample, newId) {
+    const run = unfinishedRun(workout);
+    if (!run) return transitionClock(workout, runtime, type, blockId, sample, newId);
+    if (type === 'finishWorkout') {
+      const change = intervalCommand(workout, runtime, 'finish', sample, newId);
+      return transitionClock(change.workout, change.runtime, type, blockId, sample, newId);
+    }
+    if (blockId === intervalBlock) {
+      const command = type === 'finishBlock' ? 'finish' : type === 'pause' ||
+        type === 'toggle' && run.status === 'running' ? 'pause' : 'resume';
+      return intervalCommand(workout, runtime, command, sample, newId);
+    }
+    if (run.status === 'running' && ['toggle', 'start', 'resume'].includes(type)) {
+      fail('Сначала поставь интервалы на паузу.');
+    }
+    const change = run.status === 'running' ? checkpoint(workout, runtime, sample) : { workout, runtime };
+    return transitionClock(change.workout, change.runtime, type, blockId, sample, newId);
+  }
+
+  function checkpoint(workout, runtime, sample, save = true) {
+    const run = unfinishedRun(workout);
+    if (!project(runtime, sample)) {
+      const prior = runtime?.interval?.sample;
+      if (run?.status === 'running' && prior && project(runtime, prior)) {
+        workout = intervalCommand(workout, runtime, 'tick', prior).workout;
+      }
+      return { workout: recoveredDraft(workout), runtime: null };
+    }
+    if (run?.status === 'running') return intervalCommand(workout, runtime, 'tick', sample, undefined, undefined, save);
+    return save ? checkpointClock(workout, runtime, sample) : { workout, runtime };
   }
 
   function resolve(workout, elapsedMs, sample) {
@@ -114,6 +229,10 @@
       const block = saved.activeBlock;
       clocks[block] = { ...clocks[block], elapsedSec: (Math.round((clocks[block]?.elapsedSec ?? 0) * 1000) + elapsedMs) / 1000 };
     }
+    const run = unfinishedRun(workout);
+    if (run?.status === 'recoveryRequired') {
+      workout = saveRun(workout, { ...run, status: 'paused', checkpointAt: stamp(sample.wall) });
+    }
     return {
       ...workout, sectionTiming: clocks,
       lifecycle: lifecycle(saved.sessionId, 'paused', saved.elapsedMs + elapsedMs, {
@@ -124,6 +243,9 @@
   }
 
   function setBlock(workout, runtime, block, seconds, sample, newId) {
+    const run = unfinishedRun(workout);
+    if (run && block === intervalBlock) fail('Заверши интервальную серию перед изменением времени блока.');
+    if (run?.status === 'running') ({ workout, runtime } = checkpoint(workout, runtime, sample));
     let view = runtime && project(runtime, sample);
     if (runtime && !view) fail('Время таймера требует подтверждения.');
     if (seconds === null && view?.activeBlock === block) {
@@ -158,5 +280,6 @@
     return workout.sectionTiming?.[block]?.elapsedSec ?? null;
   }
 
-  Hybrid.timerSession = { controlled, recoveredDraft, transition, project, checkpoint, resolve, setBlock, blockTotal };
+  Hybrid.timerSession = { controlled, recoveredDraft, transition, project, checkpoint, resolve, setBlock, blockTotal,
+    intervalCommand, intervalView };
 })();

@@ -208,7 +208,7 @@
       out.id = str(value.id, 150, 'id тренировки', true); out.completedAt = new Date(value.completedAt).toISOString();
     }
     if (value.schemaVersion === 3) Hybrid.storageModel.workout(value, out, completed);
-    else if (['lifecycle', 'intervalRuns', 'runningRuns'].some(key => Object.hasOwn(value, key))) {
+    else if (['lifecycle', 'intervalRuns', 'runningRuns', 'intervalVersion'].some(key => Object.hasOwn(value, key))) {
       throw new Error('Новые поля тренировки требуют модели v3.');
     }
     return out;
@@ -268,7 +268,12 @@
       createdAt: str(value.createdAt, 80, 'Дата создания шаблона', true),
       workout: validate(value.workout, false, false)
     };
-    if(out.workout.lifecycle?.timerVersion===1){delete out.workout.lifecycle;out.workout.schemaVersion=2}
+    if(out.workout.lifecycle?.timerVersion===1){
+      delete out.workout.lifecycle;
+      delete out.workout.intervalVersion;
+      delete out.workout.intervalRuns;
+      out.workout.schemaVersion=2;
+    }
     delete out.workout.sectionTiming;delete out.workout.sessionRpe;delete out.workout.sectionRpe;for(const section of out.workout.sections)for(const e of section.exercises)delete e.rpe;
     if (Number.isNaN(Date.parse(out.createdAt))) throw new Error('Некорректная дата создания шаблона.');
     if (!out.workout.sections.some(section => section.exercises.length)) throw new Error('Шаблон должен содержать хотя бы одно упражнение.');

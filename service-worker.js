@@ -1,10 +1,11 @@
 'use strict';
 // Increase VERSION whenever any app-shell file changes.
-const VERSION = 'v6.1.32';
+const VERSION = 'v6.1.33';
+const STORAGE_PROTOCOL = 4;
 const PREFIX = 'hybrid-training:' + self.registration.scope + ':';
 const RECOVERY = self.location.pathname.endsWith('/recovery-service-worker.js');
 const CACHE = PREFIX + VERSION + (RECOVERY ? '-recovery' : '');
-const SHELL = ['./', './index.html', './styles.css', './data.js', './db.js', './storage-model.js', './model.js', './coach.js', './timing.js', './timer-engine.js', './timer-session.js', './simple-stats.js', './history-facts.js', './history-view.js', './stats-view.js', './backup.js', './full-backup.js', './app.js', './recovery.html', './recovery.js', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+const SHELL = ['./', './index.html', './styles.css', './data.js', './db.js', './storage-model.js', './model.js', './coach.js', './timing.js', './timer-engine.js', './interval-engine.js', './timer-session.js', './simple-stats.js', './history-facts.js', './history-view.js', './stats-view.js', './backup.js', './full-backup.js', './app.js', './recovery.html', './recovery.js', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 const ASSETS = new Set(SHELL.map(path => new URL(path, self.registration.scope).href));
 self.addEventListener('install', event => {
   // Ignore the browser's HTTP cache when a new worker warms its offline shell.
@@ -24,7 +25,8 @@ self.addEventListener('message', event => {
     event.waitUntil((async () => {
       const cache = await caches.open(CACHE);
       const results = await Promise.all(SHELL.map(file => cache.match(file)));
-      event.ports[0].postMessage(results.every(Boolean));
+      event.ports[0].postMessage(results.every(Boolean) &&
+        (event.data.protocol === undefined ? true : event.data.protocol === STORAGE_PROTOCOL ? STORAGE_PROTOCOL : false));
     })().catch(() => event.ports[0].postMessage(false)));
   }
 });

@@ -3,6 +3,20 @@
   const { fields, id, time, list } = Hybrid.storageModel;
   const settingsKeys = ['draft', 'backup', 'editing', 'catalog', 'templates', 'legacySnapshot', 'plans', 'references', 'preferences'];
   const maxBytes = 50 * 1024 * 1024;
+  const mixed = workout => workout?.intervalVersion !== undefined;
+  const mixedSettings = settings => mixed(settings?.draft) || mixed(settings?.editing?.base) ||
+    mixed(settings?.editing?.workout) || Array.isArray(settings?.templates) && settings.templates.some(item => mixed(item?.workout));
+  const mixedArchive = value => Boolean(value?.storageVersion !== undefined ||
+    Array.isArray(value?.history) && value.history.some(mixed) || mixedSettings(value?.settings) || mixedSettings(value));
+  const requiresIntervals = value => mixedArchive(value) ||
+    Array.isArray(value?.conflicts) && value.conflicts.some(copy => mixedArchive(copy?.value));
+
+  function checkArchiveProtocol(archive) {
+    if (requiresIntervals(archive) && (archive?.storageVersion !== 4 || archive?.schemaVersion !== 9 ||
+        archive.kind !== 'conflict' || !Array.isArray(archive.conflicts) || archive.conflicts.length)) {
+      throw new Error('Для интервальной конфликтной копии требуется протокол хранилища v4.');
+    }
+  }
 
   function checkJson(value, depth = 0, budget = { left: 2000000 }) {
     if (depth > 40 || --budget.left < 0) throw new Error('Снимок слишком сложный.');
@@ -29,10 +43,13 @@
 
   function validateEnvelope(value, isConflict) {
     checkJson(value);
-    fields(value, ['app', 'schemaVersion', 'kind', 'exportedAt', 'sourceRevision', 'history', 'settings', 'conflicts']);
+    fields(value, ['app', 'schemaVersion', 'kind', 'exportedAt', 'sourceRevision', 'history', 'settings', 'conflicts'], ['storageVersion']);
     if (value.app !== 'hybrid-training' || value.schemaVersion !== 9 ||
         value.kind !== (isConflict ? 'conflict' : 'full')) {
       throw new Error(isConflict ? 'Нужна конфликтная копия «Гибрид» версии 9.' : 'Нужен полный снимок «Гибрид» версии 9.');
+    }
+    if (value.storageVersion !== undefined ? value.storageVersion !== 4 : requiresIntervals(value)) {
+      throw new Error('Для интервального снимка требуется протокол хранилища v4.');
     }
     if (isConflict && (!Array.isArray(value.conflicts) || value.conflicts.length)) {
       throw new Error('Конфликтная копия не может содержать вложенные копии.');
@@ -68,6 +85,9 @@
         throw new Error('Некорректная конфликтная копия.');
       }
       time(copy.value.exportedAt);
+      // An archive may contain an unfinished input. Preserve the bytes and
+      // validate the workout only if the user later applies the archive.
+      checkArchiveProtocol(archive);
     }, copy => copy.id);
     return value;
   }
@@ -78,10 +98,12 @@
   function build(snapshot, exportedAt) {
     const settings = {};
     for (const key of settingsKeys) if (Object.hasOwn(snapshot, key)) settings[key] = snapshot[key];
-    return validate({
+    const data = {
       app: 'hybrid-training', schemaVersion: 9, kind: 'full', exportedAt,
       sourceRevision: snapshot.revision, history: snapshot.history, settings, conflicts: snapshot.conflicts
-    });
+    };
+    if (requiresIntervals(data)) data.storageVersion = 4;
+    return validate(data);
   }
 
   function parse(text) {
@@ -100,5 +122,6 @@
     return JSON.stringify(snapshot);
   }
 
-  Hybrid.fullBackup = { validate, validateConflict, build, parse, serialize, fingerprint, validateLegacyMetadata, maxBytes, settingsKeys };
+  Hybrid.fullBackup = { validate, validateConflict, build, parse, serialize, fingerprint, validateLegacyMetadata,
+    maxBytes, settingsKeys, mixed, mixedSettings, requiresIntervals, checkArchiveProtocol };
 })();

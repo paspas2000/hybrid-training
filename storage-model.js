@@ -32,7 +32,11 @@
     if (!Number.isFinite(date.getTime()) || date.getUTCDay() !== 1 || date.toISOString().slice(0, 10) !== value) fail('понедельник недели');
   }
   function workout(source, out, completed) {
-    const { lifecycle, intervalRuns, runningRuns } = source;
+    const { lifecycle, intervalRuns, runningRuns, intervalVersion } = source;
+    const joined = intervalVersion === 1;
+    if (intervalVersion !== undefined && !joined ||
+        joined && (lifecycle?.timerVersion !== 1 || lifecycle.state === 'idle' ||
+          !intervalRuns?.length || runningRuns !== undefined)) fail('версия интервалов');
     if (lifecycle === undefined && intervalRuns === undefined && runningRuns === undefined) fail('отсутствуют новые данные');
     if (Object.values(out.sectionTiming || {}).some(clock => clock.startedAt)) fail('активная метка старого таймера');
     out.schemaVersion = 3;
@@ -52,7 +56,7 @@
       if (lifecycle.elapsedIncomplete !== undefined &&
           (lifecycle.timerVersion !== 1 || lifecycle.elapsedIncomplete !== true)) fail('время тренировки');
       if (lifecycle.timerVersion !== undefined) {
-        if (lifecycle.timerVersion !== 1 || intervalRuns !== undefined || runningRuns !== undefined ||
+        if (lifecycle.timerVersion !== 1 || !joined && intervalRuns !== undefined || runningRuns !== undefined ||
             completed && source.id !== lifecycle.sessionId ||
             ['running', 'paused', 'recoveryRequired'].includes(lifecycle.state) && lifecycle.checkpointAt === undefined ||
             lifecycle.activeBlock !== undefined && (!['running', 'recoveryRequired'].includes(lifecycle.state) ||
@@ -68,15 +72,18 @@
       if (run.status === 'finished' && run.checkpointAt !== undefined) fail('checkpoint завершённой серии');
     }
     if (intervalRuns !== undefined) {
+      let openRun, confirmedMs = 0;
       list(intervalRuns, 1000, run => {
-        fields(run, ['id', 'status', 'phases', 'results'], ['phaseId', 'checkpointAt']);
+        fields(run, ['id', 'status', 'phases', 'results'],
+          ['phaseId', 'checkpointAt', ...(joined ? ['openElapsedMs'] : [])]);
         id(run.id);
         runState(run, 'anaerobic');
         list(run.phases, 10000, phase => {
-          fields(phase, ['id', 'kind', 'durationMs'], ['exerciseId', 'weightKg', 'round', 'circle']);
+          fields(phase, ['id', 'kind', 'durationMs'],
+            joined ? ['exerciseId', 'exerciseIndex', 'round'] : ['exerciseId', 'weightKg', 'round', 'circle']);
           id(phase.id);
           member(phase.kind, ['prepare', 'work', 'rest', 'transition']);
-          integer(phase.durationMs, 1);
+          integer(phase.durationMs, joined && phase.kind === 'transition' ? 0 : 1);
           if (phase.kind === 'work') id(phase.exerciseId);
           else if (phase.exerciseId !== undefined) id(phase.exerciseId);
           if (phase.weightKg !== undefined) number(phase.weightKg);
@@ -87,14 +94,29 @@
         if (run.status === 'running' && (run.phaseId === undefined || run.checkpointAt === undefined) ||
           run.status === 'finished' && run.phaseId !== undefined) fail('checkpoint фазы');
         list(run.results, 10000, result => {
-          fields(result, ['phaseId', 'status', 'durationMs'], ['reps']);
-          member(result.status, ['completed', 'skipped', 'partial', 'interrupted']);
+          fields(result, ['phaseId', 'status', 'durationMs'], joined ? [] : ['reps']);
+          member(result.status, joined ? ['completed', 'skipped', 'interrupted'] : ['completed', 'skipped', 'partial', 'interrupted']);
           duration(result.durationMs);
           if (!phases.has(result.phaseId) || result.durationMs > phases.get(result.phaseId).durationMs) fail('результат фазы');
           if (result.reps !== undefined) integer(result.reps);
         }, result => result.phaseId);
+        if (joined) {
+          confirmedMs += validateJoinedRun(run);
+          if (run.status !== 'finished') {
+            if (openRun) fail('единственная незавершённая серия');
+            openRun = run;
+          } else if (openRun) fail('порядок серий');
+        }
       }, run => run.id);
       out.intervalRuns = intervalRuns;
+      if (joined) {
+        if (!Number.isSafeInteger(confirmedMs) || confirmedMs > lifecycle.elapsedMs) fail('сумма времени фаз');
+        if (openRun?.status === 'recoveryRequired' && (lifecycle.state !== 'recoveryRequired' || lifecycle.activeBlock !== 'anaerobic') ||
+            openRun?.status === 'paused' && lifecycle.activeBlock === 'anaerobic' ||
+            openRun?.status === 'running' && openRun.checkpointAt !== lifecycle.checkpointAt ||
+            openRun?.status === 'recoveryRequired' && openRun.checkpointAt !== lifecycle.checkpointAt) fail('согласованность таймеров');
+        out.intervalVersion = intervalVersion;
+      }
     }
     if (runningRuns !== undefined) {
       list(runningRuns, 1000, run => {
@@ -117,6 +139,58 @@
       out.runningRuns = runningRuns;
     }
     if (active.length > 1 || active.some(block => lifecycle?.state !== 'running' || lifecycle.activeBlock !== block)) fail('единственный активный блок');
+  }
+
+  function validateJoinedRun(run) {
+    let workCount = 0;
+    const sameTarget = (a, b) => a?.exerciseId === b.exerciseId && a.exerciseIndex === b.exerciseIndex && a.round === b.round;
+    for (const [index, phase] of run.phases.entries()) {
+      if (phase.id !== String(index)) fail('порядок фаз');
+      if (index === 0) {
+        if (phase.kind !== 'prepare' || phase.durationMs !== 5000 ||
+            phase.exerciseId !== undefined || phase.exerciseIndex !== undefined || phase.round !== undefined) fail('подготовка');
+        continue;
+      }
+      if (phase.kind === 'prepare') fail('подготовка');
+      id(phase.exerciseId);
+      integer(phase.exerciseIndex);
+      integer(phase.round, 1);
+      if (phase.exerciseIndex >= 1000 || phase.round > 1000) fail('план интервалов');
+      const previous = run.phases[index - 1], following = run.phases[index + 1];
+      if (phase.kind === 'transition' && (phase.durationMs !== 0 || !['work', 'rest'].includes(previous.kind) ||
+          previous.exerciseIndex === phase.exerciseIndex || following?.kind !== 'work' || !sameTarget(following, phase))) {
+        fail('смена упражнения');
+      }
+      if (phase.kind === 'rest' && (previous.kind !== 'work' || !sameTarget(previous, phase) ||
+          !['work', 'transition'].includes(following?.kind))) fail('отдых');
+      if (phase.kind === 'work' && ['work', 'rest'].includes(previous.kind) &&
+          previous.exerciseIndex !== phase.exerciseIndex) fail('смена упражнения');
+      if (phase.kind === 'work') workCount++;
+    }
+    if (workCount === 0 || workCount > 1000 || run.phases.length > 3000 ||
+        run.phases.at(-1)?.kind !== 'work') fail('план интервалов');
+    let elapsed = 0;
+    for (const [index, result] of run.results.entries()) {
+      const phase = run.phases[index];
+      if (result.phaseId !== phase?.id ||
+          (result.status === 'completed') !== (result.durationMs === phase.durationMs) ||
+          phase.kind === 'transition' && result.status !== 'completed') fail('подтверждение фазы');
+      elapsed += result.durationMs;
+    }
+    const next = run.phases[run.results.length];
+    if (run.status === 'finished') {
+      if (run.openElapsedMs !== undefined || !run.results.length) fail('завершённая серия');
+    } else {
+      if (!next || run.phaseId !== next.id || run.checkpointAt === undefined ||
+          next.kind === 'transition' && run.openElapsedMs !== undefined ||
+          (run.status === 'running' || run.status === 'recoveryRequired' || run.results.length === 0) &&
+          run.openElapsedMs === undefined) fail('открытая фаза');
+      if (run.openElapsedMs !== undefined) {
+        duration(run.openElapsedMs);
+        if (run.openElapsedMs >= next.durationMs) fail('время открытой фазы');
+      }
+    }
+    return elapsed + (run.openElapsedMs ?? 0);
   }
 
   function plans(value) {

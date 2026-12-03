@@ -61,6 +61,8 @@
       measured.set(id, timing.elapsedSec);
       if (timing.elapsedSec > 0 && Hybrid.timing.countsAsPerformed(workout, id)) noteBlock(id);
     }
+    if (workout.intervalVersion === 1 && workout.intervalRuns.some(run =>
+      run.results.some((result, index) => run.phases[index].kind === 'work' && result.durationMs > 0))) noteBlock('anaerobic');
     const overlapping = measured.has('strength') && (measured.has('lower') || measured.has('upper')) ||
       (workout.legacyLayout === 'four' || workout.legacyBlockLayout) && measured.has('capacity') && measured.has('anaerobic');
     const lifecycle = workout.schemaVersion === 3 ? workout.lifecycle : undefined;
