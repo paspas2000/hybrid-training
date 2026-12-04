@@ -58,7 +58,7 @@ function callerSnapshot(app,branch){
   for(const [key,value] of Object.entries({history:data.history,draft:data.draft,editing:data.editing,catalog:data.catalog,templates:data.templates,backup:data.lastBackup,legacySnapshot:data.legacySnapshot})){
     Object.defineProperty(advancingStored,key,{get(){tick+=50;return value}});
   }
-  const sandbox={Hybrid:ctx.Hybrid,clone:advancingClone,model:{empty:()=>{tick+=50;return draft}},stored:advancingStored,data:advancingStored,history:data.history,draft,editingWorkoutId:'workout-1',editingOriginalDraft:draft,catalog:data.catalog,templates:data.templates,legacySnapshot:data.legacySnapshot,editingState:()=>copy(session),timerConflictDraft:()=>draft,db:{revision:()=>1},hasV3Workouts:()=>false,Date:class{toISOString(){return String(tick)}}};
+  const sandbox={weeklyData:{},weeklyPending:undefined,weeklyStorage:{keys:[],settings:()=>({})},Hybrid:ctx.Hybrid,clone:advancingClone,model:{empty:()=>{tick+=50;return draft}},stored:advancingStored,data:advancingStored,history:data.history,draft,editingWorkoutId:'workout-1',editingOriginalDraft:draft,catalog:data.catalog,templates:data.templates,legacySnapshot:data.legacySnapshot,editingState:()=>copy(session),timerConflictDraft:()=>draft,db:{revision:()=>1},hasV3Workouts:()=>false,Date:class{toISOString(){return String(tick)}}};
   let code;
   if(branch==='local'){
     const begin=app.includes('function conflictBackup(')?app.indexOf('function conflictBackup('):app.indexOf('function localBackup(){');

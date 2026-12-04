@@ -1,0 +1,79 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const context = vm.createContext({ window: {}, TextEncoder });
+for (const name of ['data', 'timing', 'storage-model', 'model', 'coach', 'history-facts', 'backup',
+  'full-backup', 'weekly-plan', 'weekly-storage']) {
+  vm.runInContext(fs.readFileSync(name + '.js', 'utf8'), context, { filename: name + '.js' });
+  if (name === 'data') context.Hybrid = context.window.Hybrid;
+}
+
+vm.runInContext(`
+const { weeklyStorage, fullBackup, model } = Hybrid;
+let nextId = 0;
+const uid = () => 'id-' + ++nextId;
+const today = '2026-11-25';
+const at = today + 'T10:00:00Z';
+const start = '2026-11-23';
+const next = '2026-11-30';
+const goals = [{ exerciseId: 'deadlift', metric: 'reps', target: 20 }];
+const source = { ...model.empty(), id: 'workout', date: '2026-11-22', completedAt: '2026-11-22T11:00:00Z' };
+source.sections.find(section => section.id === 'lower').exercises.push({ id: 'item', exerciseId: 'deadlift', name: 'Deadlift',
+  note: '', records: [{ id: 'record', reps: 3, weightKg: 100 }] });
+const workout = model.validate(source, true);
+const approved = weeklyStorage.confirm({}, start, 3, goals, [workout], today, uid, at);
+const future = weeklyStorage.confirm(approved, next, 3, goals, [workout], today, uid, at);
+const amended = weeklyStorage.confirm({ ...approved, ...future }, start, 2, [], [], today, uid, at);
+const before = weeklyStorage.activate({ ...approved, ...future }, [], start);
+const activated = weeklyStorage.activate({ ...approved, ...future }, [workout], next);
+const deleted = weeklyStorage.activate({ ...approved, ...future,
+  references: approved.references.map(ref => ({ ...ref, exerciseId: 'squat' })) }, [], next);
+const recognized = weeklyStorage.activeReferences(deleted.references);
+const recoverable = weeklyStorage.recoverable(approved, future, start);
+const compatible = { ...approved.references[0], algorithmVersion: 2, windowDays: 28 };
+const compatibleBackup = fullBackup.build({ revision: 1, history: [], conflicts: [], references: [compatible] }, at);
+const storedCompatible = fullBackup.parse(fullBackup.serialize(compatibleBackup)).settings.references[0];
+const noHistory = weeklyStorage.confirm({}, start, 2, [], [], today, uid, at);
+const copy = { ...approved.references[0] };
+const scope = { ...approved, ...future, references: activated.references, preferences: { collapsedHint: true },
+  revision: 3, history: [workout], conflicts: [] };
+const backup = fullBackup.build(scope, at);
+globalThis.results = {
+  approved, future, amended, before, activated, noHistory, deleted, recognized, recoverable, storedCompatible,
+  invalid: [
+    { ...copy, sourceDate: '2026-10-25' }, { ...copy, sourceDate: '2026-11-31' },
+    { ...copy, thresholdWeightKg: 70 }, { ...copy, algorithmVersion: 3 },
+    { ...copy, referenceWeightKg: 0, thresholdWeightKg: 0 }
+  ].map(ref => weeklyStorage.activeReferences([ref]).length),
+  roundTrip: JSON.stringify(fullBackup.parse(fullBackup.serialize(backup))),
+  backup: JSON.stringify(backup),
+  invalidPlan: () => weeklyStorage.confirm({}, '2026-11-16', 3, goals, [], today, uid, at)
+};
+`, context);
+
+const { approved, future, amended, before, activated, noHistory, invalid, roundTrip, backup, invalidPlan,
+  deleted, recognized, recoverable, storedCompatible } = context.results;
+assert.equal(approved.references[0].thresholdWeightKg, 80);
+assert.equal(future.references, undefined);
+assert.equal(future.plans.length, 2);
+assert.equal(amended.plans[0].id, approved.plans[0].id);
+assert.equal(amended.plans[0].revisions.length, 2);
+assert.equal(amended.plans[0].revisions[1].plannedSessions, 2);
+assert.equal(amended.references, undefined);
+assert.equal(before, null);
+assert.equal(activated.references.length, 2);
+assert.equal(activated.references[1].weekStart, '2026-11-30');
+assert.equal(noHistory.references[0].sourceKind, 'none');
+for (const count of invalid) assert.equal(count, 0);
+assert.equal(deleted.references[1].exerciseId, 'squat');
+assert.equal(deleted.references[1].sourceKind, 'stale');
+assert.equal(recognized[1].thresholdWeightKg, 80);
+assert.equal(recoverable.length, 1);
+assert.equal(recoverable[0].plan.weekStart, '2026-11-30');
+assert.equal(storedCompatible.algorithmVersion, 2);
+assert.throws(invalidPlan, /текущую или следующую/);
+assert.equal(roundTrip, backup);
+console.log('Weekly plan storage and backup contracts passed.');

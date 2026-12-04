@@ -1162,3 +1162,48 @@ body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:v
 @media(min-width:650px){
  .running-metrics:has(#running-speed-metric:not([hidden])){grid-template-columns:repeat(4,minmax(0,1fr))}
 }
+
+/* Weekly planning uses the same surfaces and block accents as the training log. */
+.weekly-heading{display:grid;grid-template-columns:1fr auto;align-items:end;gap:8px 20px;margin-block-end:20px}
+.weekly-heading h1{grid-column:1/-1;margin:0}
+.weekly-heading p{margin:0;color:var(--muted);font-size:14px;align-self:center}
+.weekly-switch,.weekly-actions{display:flex;flex-wrap:wrap;gap:8px}
+.weekly-switch button{min-height:44px;padding:8px 14px}
+.weekly-switch [aria-pressed=true]{color:var(--ink);border-color:#dce6fc68;background:var(--glass)}
+.weekly-summary h2,.weekly-goals h2,.weekly-editor h2{margin:0 0 12px;font-size:19px}
+.weekly-summary{padding:18px}
+.weekly-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:12px 0}
+.weekly-metrics dt,.weekly-detail,.weekly-editor label,.weekly-history label{color:var(--muted);font-size:13px}
+.weekly-metrics dd{margin:4px 0 0;font-size:clamp(16px,4vw,27px);font-weight:720;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.weekly-metrics div:nth-child(2) dd{color:var(--accent)}
+.weekly-detail{margin:7px 0 0;line-height:1.55}
+.weekly-goals{margin-top:22px}
+.weekly-goal{padding:16px 0;border-top:1px solid var(--glass-line)}
+.weekly-goal h3{margin:0;font-size:16px;overflow-wrap:anywhere}
+.weekly-editor label,.weekly-history label{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:6px;min-width:0}
+.weekly-editor :is(input,select),.weekly-history select{
+ width:100%;min-width:0;min-height:44px;padding:8px 10px;background:var(--titanium-raised);color:var(--ink);
+ border:1px solid var(--glass-line);border-radius:var(--radius);font:inherit;font-size:16px
+}
+.weekly-sessions{max-width:215px}
+.weekly-goal-input{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) minmax(65px,.8fr) 44px;gap:8px;align-items:end;margin-top:12px}
+.weekly-actions{margin-top:6px;gap:6px 20px}
+#weekly-message:empty{display:none}
+.weekly-history summary{cursor:pointer;min-height:44px;align-content:center;font-weight:650}
+.weekly-history-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding-top:8px}
+.weekly-hint{margin-bottom:8px;padding:0 12px;border-left:2px solid var(--tile-main,var(--glass-line))}
+.weekly-hint-toggle{
+ display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:0 2px;
+ color:var(--ink);background:transparent;text-align:left;font-size:13px;font-weight:650
+}
+.weekly-hint-toggle::after{content:'';width:7px;height:7px;border:solid var(--muted);border-width:0 1px 1px 0;transform:rotate(45deg);margin:0 4px 4px 0}
+.weekly-hint-toggle[aria-expanded=true]::after{transform:rotate(225deg);margin-bottom:0}
+#weekly-hint-body{padding:0 2px 9px;color:var(--muted);font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums}
+#weekly-hint-body p{margin:0 0 3px;overflow-wrap:anywhere}
+@media(max-width:480px){
+ .weekly-heading{grid-template-columns:1fr;gap:10px}
+ .weekly-metrics{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:12px}
+ .weekly-history-fields{grid-template-columns:1fr}
+ .weekly-goal-input{grid-template-columns:minmax(0,1.5fr) minmax(80px,1fr) 44px}
+ .weekly-goal-input label:first-child{grid-column:1/-1}
+}

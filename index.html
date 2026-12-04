@@ -25,6 +25,9 @@
   <script src="./simple-stats.js" defer></script>
   <script src="./coach.js" defer></script>
   <script src="./history-facts.js" defer></script>
+  <script src="./weekly-plan.js" defer></script>
+  <script src="./weekly-storage.js" defer></script>
+  <script src="./weekly-view.js" defer></script>
   <script src="./history-view.js" defer></script>
   <script src="./stats-view.js" defer></script>
   <script src="./backup.js" defer></script>
@@ -36,6 +39,7 @@
 <body>
   <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><defs>
     <symbol id="icon-today" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M7 2v4m10-4v4M3 9h18m-13 5h3v3H8z"/></symbol>
+    <symbol id="icon-plan" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="m7 9 2 2 3-4m-5 8h10m-3-5h3"/></symbol>
     <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2-5M3 4v4h4m5-1v5l4 2"/></symbol>
     <symbol id="icon-stats" viewBox="0 0 24 24"><path d="M4 20V11h4v9m4 0V4h4v16m4 0v-7h4v7M2 20h20"/></symbol>
     <symbol id="icon-data" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 18h16v3H4z"/></symbol>
@@ -175,6 +179,10 @@
           <p id="running-wait" role="status" hidden>Сохраняем…</p>
           <p id="running-error" class="error-text" role="alert" hidden></p>
         </section>
+        <section class="weekly-hint workout-surface" id="weekly-hint" hidden>
+          <button type="button" class="weekly-hint-toggle" aria-expanded="true" aria-controls="weekly-hint-body">План недели</button>
+          <div id="weekly-hint-body"></div>
+        </section>
         <section class="block-clock" aria-label="Таймер блока">
           <div class="timer-row">
             <div><span class="w3-clock-label">Время блока</span><div id="timer-value" role="timer" aria-label="Время блока">0:00</div></div>
@@ -297,10 +305,39 @@
       <details class="stats-section" id="stats-workout-panel"><summary>Время по блокам</summary><div class="stats-body"><label>Тренировка<select id="stats-workout"></select></label><label id="workout-period-label">Период<select id="workout-period"><option value="week">Неделя</option><option value="month">Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all" selected>Всё время</option></select></label><div id="workout-stats"></div></div></details>
       <details class="stats-section" id="stats-trend-panel"><summary>Время по датам</summary><div class="stats-body"><div class="chart-controls"><label>Период<select id="time-period"><option value="week">Неделя</option><option value="month" selected>Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all">Всё время</option></select></label></div><p class="chart-caption">Минуты за день</p><div id="time-legend" class="chart-legend"></div><div id="time-graph"></div></div></details>
     </section>
+    <section id="plan-view" class="view" aria-labelledby="plan-title" hidden>
+      <header class="weekly-heading">
+        <h1 id="plan-title">План</h1>
+        <p id="weekly-period"></p>
+        <div class="weekly-switch" role="group" aria-label="Неделя плана">
+          <button id="weekly-current" type="button" class="secondary" aria-pressed="true">Эта неделя</button>
+          <button id="weekly-next" type="button" class="secondary" aria-pressed="false">Следующая</button>
+        </div>
+      </header>
+      <div id="weekly-report"></div>
+      <form id="weekly-form" class="panel weekly-editor" hidden>
+        <h2>План на неделю</h2>
+        <label class="weekly-sessions">Количество тренировок<input id="weekly-sessions" type="number" step="1" min="0" max="9007199254740991" required inputmode="numeric"></label>
+        <div id="weekly-goals-input"></div>
+        <div class="weekly-actions">
+          <button id="weekly-add" type="button" class="text-button">+ Цель по упражнению</button>
+          <button id="weekly-copy" type="button" class="text-button" hidden>Заполнить из прошлого плана</button>
+        </div>
+        <button id="weekly-confirm" type="submit" class="primary">Подтвердить план</button>
+        <p id="weekly-message" role="status"></p>
+      </form>
+      <details class="panel weekly-history">
+        <summary>История планов</summary>
+        <div class="weekly-history-fields">
+          <label>Неделя<select id="weekly-history"></select></label>
+          <label hidden>Редакция<select id="weekly-revisions"></select></label>
+        </div>
+      </details>
+    </section>
     <section id="data-view" class="view" aria-labelledby="data-title" hidden>
       <h1 id="data-title">Данные</h1>
       <article class="panel"><h2>Резервная копия</h2>
-        <p>Сохрани историю, черновик, шаблоны и настройки в файл JSON.</p>
+        <p>Сохрани историю тренировок, планы, черновик, шаблоны и настройки в файл JSON.</p>
         <div class="backup-actions"><button id="export" class="primary">Скачать JSON</button><label class="secondary file-button">Импортировать JSON<input id="import-file" type="file" accept="application/json,.json"></label></div>
         <section id="storage-upgrade" hidden>
           <p>Перед переходом на новое хранилище сохрани и проверь полную копию. Она включает заметки, настройки и конфликтные копии.</p>
@@ -324,7 +361,7 @@
     <noscript><p class="notice error">Для дневника нужно включить JavaScript.</p></noscript>
   </main>
   <div class="dock-shell">
-    <nav class="bottom-nav" aria-label="Разделы"><button data-view="today" class="active" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="#icon-today"/></svg>Сегодня</button><button data-view="history"><svg class="ui-icon" aria-hidden="true"><use href="#icon-history"/></svg>История</button><button data-view="stats"><svg class="ui-icon" aria-hidden="true"><use href="#icon-stats"/></svg>Статистика</button></nav>
+    <nav class="bottom-nav" aria-label="Разделы"><button data-view="today" class="active" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="#icon-today"/></svg>Сегодня</button><button type="button" data-view="plan"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plan"/></svg>План</button><button data-view="history"><svg class="ui-icon" aria-hidden="true"><use href="#icon-history"/></svg>История</button><button data-view="stats"><svg class="ui-icon" aria-hidden="true"><use href="#icon-stats"/></svg>Статистика</button></nav>
     <button id="training-dock" class="training-dock" type="button" disabled>
       <svg class="ui-icon" aria-hidden="true"><use href="#icon-workout"/></svg>
       <span class="training-dock-label">Тренировка</span><span id="training-dock-time" class="training-dock-time" hidden></span>

@@ -377,9 +377,21 @@
       const catalog = settings.get('catalog');
       const templates = settings.get('templates');
       const legacySnapshot = settings.get('legacySnapshot');
+      const planning = ['plans', 'references', 'preferences'].map(key => [key, settings.get(key)]);
       const storedRevision = settings.get(revisionKey);
-      return () => ({ history: history.result, draft: draft.result, backup: backup.result, editing: editing.result, catalog: catalog.result, templates: templates.result, legacySnapshot: legacySnapshot.result, revision: storedRevision.result === undefined ? 0 : storedRevision.result });
+      return () => ({ history: history.result, draft: draft.result, backup: backup.result, editing: editing.result,
+        catalog: catalog.result, templates: templates.result, legacySnapshot: legacySnapshot.result,
+        revision: storedRevision.result === undefined ? 0 : storedRevision.result,
+        ...Object.fromEntries(planning.filter(([, request]) => request.result !== undefined)
+          .map(([key, request]) => [key, request.result])) });
     }),
+    weekly: change => {
+      const data = Hybrid.weeklyStorage.settings(change);
+      return protocolWrite(3, () => write(['settings'], tx => {
+        const settings = tx.objectStore('settings');
+        for (const [key, entry] of Object.entries(data)) settings.put(entry, key);
+      }));
+    },
     draft: value => protocolWrite(Hybrid.fullBackup.workoutProtocol(value), () =>
       write(['settings'], tx => tx.objectStore('settings').put(value, 'draft'))),
     finish,

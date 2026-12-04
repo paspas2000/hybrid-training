@@ -80,7 +80,8 @@ async function checkMobileDashboard(p){
 }
 assert.equal(await page.locator('.progress-card').count(),0);
 assert.equal(await page.locator('#dashboard-summary').isVisible(),false);
-assert.equal(await page.locator('.bottom-nav button').count(),3);
+assert.deepEqual(await page.locator('.bottom-nav button').evaluateAll(buttons=>buttons.map(button=>button.dataset.view)),
+ ['today','plan','history','stats']);
 assert.equal(await page.locator('header [data-view=data]').isVisible(),true);
 for(const width of [320,390,768,1280]){
  await page.setViewportSize({width,height:844});
