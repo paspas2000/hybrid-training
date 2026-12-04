@@ -3,18 +3,23 @@
   const { fields, id, time, list } = Hybrid.storageModel;
   const settingsKeys = ['draft', 'backup', 'editing', 'catalog', 'templates', 'legacySnapshot', 'plans', 'references', 'preferences'];
   const maxBytes = 50 * 1024 * 1024;
-  const mixed = workout => workout?.intervalVersion !== undefined;
-  const mixedSettings = settings => mixed(settings?.draft) || mixed(settings?.editing?.base) ||
-    mixed(settings?.editing?.workout) || Array.isArray(settings?.templates) && settings.templates.some(item => mixed(item?.workout));
-  const mixedArchive = value => Boolean(value?.storageVersion !== undefined ||
-    Array.isArray(value?.history) && value.history.some(mixed) || mixedSettings(value?.settings) || mixedSettings(value));
-  const requiresIntervals = value => mixedArchive(value) ||
-    Array.isArray(value?.conflicts) && value.conflicts.some(copy => mixedArchive(copy?.value));
+  const workoutProtocol = workout => workout?.runningVersion !== undefined ? 5 : workout?.intervalVersion !== undefined ? 4 : 0;
+  const listProtocol = (list, getWorkout = item => item) => Array.isArray(list)
+    ? list.reduce((version, item) => Math.max(version, workoutProtocol(getWorkout(item))), 0) : 0;
+  const settingsProtocol = settings => Math.max(workoutProtocol(settings?.draft), workoutProtocol(settings?.editing?.base),
+    workoutProtocol(settings?.editing?.workout), listProtocol(settings?.templates, item => item?.workout));
+  const archiveProtocol = value => Math.max(value?.storageVersion === 5 ? 5 : value?.storageVersion !== undefined ? 4 : 0,
+    listProtocol(value?.history), settingsProtocol(value?.settings), settingsProtocol(value));
+  const requiredProtocol = value => Array.isArray(value?.conflicts)
+    ? value.conflicts.reduce((version, copy) => Math.max(version, archiveProtocol(copy?.value)), archiveProtocol(value))
+    : archiveProtocol(value);
+  const protocolError = version => new Error('Для снимка требуется протокол хранилища v' + version + '.');
 
   function checkArchiveProtocol(archive) {
-    if (requiresIntervals(archive) && (archive?.storageVersion !== 4 || archive?.schemaVersion !== 9 ||
+    const protocol = requiredProtocol(archive);
+    if (protocol && (archive?.storageVersion !== protocol || archive?.schemaVersion !== 9 ||
         archive.kind !== 'conflict' || !Array.isArray(archive.conflicts) || archive.conflicts.length)) {
-      throw new Error('Для интервальной конфликтной копии требуется протокол хранилища v4.');
+      throw protocolError(protocol);
     }
   }
 
@@ -48,9 +53,8 @@
         value.kind !== (isConflict ? 'conflict' : 'full')) {
       throw new Error(isConflict ? 'Нужна конфликтная копия «Гибрид» версии 9.' : 'Нужен полный снимок «Гибрид» версии 9.');
     }
-    if (value.storageVersion !== undefined ? value.storageVersion !== 4 : requiresIntervals(value)) {
-      throw new Error('Для интервального снимка требуется протокол хранилища v4.');
-    }
+    const protocol = requiredProtocol(value);
+    if (protocol && value.storageVersion !== protocol) throw protocolError(protocol);
     if (isConflict && (!Array.isArray(value.conflicts) || value.conflicts.length)) {
       throw new Error('Конфликтная копия не может содержать вложенные копии.');
     }
@@ -102,7 +106,8 @@
       app: 'hybrid-training', schemaVersion: 9, kind: 'full', exportedAt,
       sourceRevision: snapshot.revision, history: snapshot.history, settings, conflicts: snapshot.conflicts
     };
-    if (requiresIntervals(data)) data.storageVersion = 4;
+    const protocol = requiredProtocol(data);
+    if (protocol) data.storageVersion = protocol;
     return validate(data);
   }
 
@@ -123,5 +128,5 @@
   }
 
   Hybrid.fullBackup = { validate, validateConflict, build, parse, serialize, fingerprint, validateLegacyMetadata,
-    maxBytes, settingsKeys, mixed, mixedSettings, requiresIntervals, checkArchiveProtocol };
+    maxBytes, settingsKeys, workoutProtocol, listProtocol, settingsProtocol, requiredProtocol, checkArchiveProtocol };
 })();

@@ -13,7 +13,22 @@ function validateDefinition(d){
  if(d.status!==undefined&&!['main','additional','hidden'].includes(d.status))throw Error('Некорректная видимость упражнения.');if(d.excluded!==undefined&&typeof d.excluded!=='boolean')throw Error('Некорректное исключение упражнения.');if(d.sectionId!=null&&!sectionDefinition(d.sectionId))throw Error('Некорректный блок упражнения.');
  return{...(d.recording!==undefined?{recording:Hybrid.recording.validate(d.recording)}:{}),...(d.defaultVariant!==undefined?{defaultVariant:typeof d.defaultVariant==='string'&&d.defaultVariant.length<=100?d.defaultVariant:(()=>{throw Error('Некорректный вариант упражнения.')})()}:{}),...(d.progressChoices!==undefined?{progressChoices:{...d.progressChoices}}:{}),...(d.favoriteSections!==undefined?{favoriteSections:[...new Set(d.favoriteSections)]}:{}),...(d.status!==undefined?{status:d.status}:{}),...(d.excluded!==undefined?{excluded:d.excluded}:{}),...(d.profile!==undefined?{profile:Hybrid.coach.validateProfile(d.profile)}:{}),id:d.id,name:d.name,sectionId:d.sectionId||null,fields:[...new Set(d.fields)],distanceUnit:d.distanceUnit,volumeEnabled:d.volumeEnabled,bodyweight:d.bodyweight??Hybrid.bodyweightIds.includes(d.id),equipment,favorite:d.favorite??false,variants:[...new Set(d.variants||[])]};
 }
-function validateEditing(value){if(!value||typeof value.workoutId!=='string')throw Error('Некорректное редактирование истории.');const base=model.validate(value.base,true),workout=model.validate(value.workout,true,true);if(base.id!==value.workoutId||workout.id!==value.workoutId)throw Error('ID редактируемой тренировки не совпадает.');return{workoutId:value.workoutId,base,workout}}
+function checkRunningHistory(base,workout){
+ if(base.runningVersion!==1&&workout.runningVersion!==1)return;
+ const facts=run=>[run.id,run.speedKmh,run.incomplete??false,
+  run.segments.map(segment=>[segment.speedKmh,segment.durationMs])];
+ if(base.runningVersion!==workout.runningVersion||
+    JSON.stringify(base.runningRuns.map(facts))!==JSON.stringify(workout.runningRuns.map(facts))){
+  throw Error('Завершённые сегменты бега нельзя изменить.');
+ }
+}
+function validateEditing(value){
+ if(!value||typeof value.workoutId!=='string')throw Error('Некорректное редактирование истории.');
+ const base=model.validate(value.base,true),workout=model.validate(value.workout,true,true);
+ if(base.id!==value.workoutId||workout.id!==value.workoutId)throw Error('ID редактируемой тренировки не совпадает.');
+ checkRunningHistory(base,workout);
+ return{workoutId:value.workoutId,base,workout};
+}
 function validateBackup(raw){
  if(!raw||raw.app!=='hybrid-training'||![1,2,3,4,5,6,7,8].includes(raw.schemaVersion)||!Array.isArray(raw.history)||raw.history.length>10000)throw Error('Нужен JSON-экспорт «Гибрид» версии 1–8.');
  const isV3 = workout => workout?.schemaVersion === 3;
@@ -42,5 +57,5 @@ function buildExport(data,exportedAt){
  const result={app:'hybrid-training',schemaVersion:8,exportedAt,history:data.history,draft:data.draft,editing:data.editing,catalog:data.catalog,templates:data.templates,lastBackup:data.lastBackup};
  if(data.legacySnapshot!=null)result.legacySnapshot=data.legacySnapshot;return result;
 }
-Hybrid.backup={validateDefinition,validateEditing,validateBackup,planImport,buildExport};
+Hybrid.backup={validateDefinition,validateEditing,validateBackup,planImport,buildExport,checkRunningHistory};
 })();

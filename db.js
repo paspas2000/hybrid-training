@@ -78,7 +78,8 @@
         if (old !== 0) throw new Error('База возникла в другой вкладке. Открой приложение снова.');
         createStores(db);
       });
-      if (!opened || ![2, 3, ...(protocol === 4 ? [4] : [])].includes(opened.version) || recovery && opened.version < 3) {
+      const supported = protocol === 5 ? [2, 3, 4, 5] : protocol === 4 ? [2, 3, 4] : [2, 3];
+      if (!opened || !supported.includes(opened.version) || recovery && opened.version < 3) {
         opened?.close();
         throw new Error('Эта версия хранилища не поддерживается. Для базы v1 сначала открой совместимую версию v2.');
       }
@@ -140,25 +141,27 @@
       return opened.version;
     });
   }
-  function enableIntervals({ requireEmpty = false } = {}) {
+  function enableProtocol(protocol, { requireEmpty = false } = {}) {
     if (recoveryMode) return deniedInRecovery();
     return withOpen(async () => {
       await writes;
-      if (connection?.version === 4) return;
-      if (connection?.version !== 3 || !validRevision(revision)) throw intervalProtocolError();
+      if (![4, 5].includes(protocol)) throw protocolError(protocol);
+      if (connection?.version >= protocol) return;
+      if (![3, 4].includes(connection?.version) || !validRevision(revision)) throw protocolError(protocol);
       const previous = connection;
+      const previousVersion = previous.version;
       const expected = revision;
       if (requireEmpty) {
         const state = await transaction(stores, 'readonly', tx => snapshotRequests(tx).result);
-        if (connection !== previous || state.revision !== expected) throw intervalUpgradeConflict();
+        if (connection !== previous || state.revision !== expected) throw protocolUpgradeConflict();
         if (restoreOccupied(state)) throw restoreOccupiedError();
       }
       previous.close();
       connection = undefined;
       revision = undefined;
       let upgraded = false;
-      const opened = await requestOpen(4, (old, db, tx, abort) => {
-        if (old !== 3) throw intervalProtocolError();
+      const opened = await requestOpen(protocol, (old, db, tx, abort) => {
+        if (old !== previousVersion) throw protocolUpgradeConflict();
         const settings = tx.objectStore('settings');
         const snapshot = requireEmpty ? snapshotRequests(tx) : null;
         const request = settings.get(revisionKey);
@@ -166,7 +169,7 @@
           try {
             const actual = request.result === undefined ? 0 : request.result;
             if (actual !== expected || expected === Number.MAX_SAFE_INTEGER ||
-                snapshot && restoreOccupied(snapshot.result())) throw intervalUpgradeConflict();
+                snapshot && restoreOccupied(snapshot.result())) throw protocolUpgradeConflict();
             settings.put(expected + 1, revisionKey);
             upgraded = true;
           } catch (error) { abort(error); }
@@ -174,20 +177,20 @@
       });
       if (!upgraded) {
         opened.close();
-        throw intervalUpgradeConflict();
+        throw protocolUpgradeConflict();
       }
       connect(opened);
       adoptRevision(expected + 1);
     });
   }
-  function intervalProtocolError() {
-    return Error('Для интервальных данных требуется хранилище v4 и совместимый режим восстановления.');
+  function protocolError(protocol) {
+    return Error('Для записи требуется хранилище v' + protocol + ' и совместимый режим восстановления.');
   }
-  function intervalUpgradeConflict() {
-    return Object.assign(Error('Хранилище изменилось до включения интервалов.'), { code: 'REVISION_CONFLICT' });
+  function protocolUpgradeConflict() {
+    return Object.assign(Error('Хранилище изменилось до обновления протокола.'), { code: 'REVISION_CONFLICT' });
   }
-  async function intervalWrite(required, operation) {
-    if (required && connection?.version !== 4) throw intervalProtocolError();
+  async function protocolWrite(required, operation) {
+    if (required && !(connection?.version >= required)) throw protocolError(required);
     return operation();
   }
   function transaction(stores, mode, callback, exportMarker = false) {
@@ -272,7 +275,7 @@
     if (recoveryMode) return deniedInRecovery();
     if (!(connection?.version >= 3)) return Promise.reject(new Error('Для восстановления JSON v9 нужна база v3 или новее.'));
     const data = Hybrid.fullBackup.validate(snapshot);
-    return intervalWrite(Hybrid.fullBackup.requiresIntervals(data), () => write(stores, tx => {
+    return protocolWrite(Hybrid.fullBackup.requiredProtocol(data), () => write(stores, tx => {
       const current = snapshotRequests(tx);
       current.done.onsuccess = () => {
         try {
@@ -290,7 +293,7 @@
     }));
   }
   function finish(workout) {
-    return intervalWrite(Hybrid.fullBackup.mixed(workout), () => write(['history', 'settings'], tx => {
+    return protocolWrite(Hybrid.fullBackup.workoutProtocol(workout), () => write(['history', 'settings'], tx => {
       const history = tx.objectStore('history'), settings = tx.objectStore('settings');
       const sessionId = workout.lifecycle?.timerVersion === 1 ? workout.lifecycle.sessionId : null;
       const current = sessionId ? settings.get('draft') : null;
@@ -306,7 +309,8 @@
           const lifecycle = current?.result?.lifecycle;
           if (existing.result || sessionId && (lifecycle?.sessionId !== sessionId ||
               lifecycle.timerVersion !== 1 || lifecycle.state === 'recoveryRequired' ||
-              current.result.intervalVersion !== workout.intervalVersion)) {
+              current.result.intervalVersion !== workout.intervalVersion ||
+              current.result.runningVersion !== workout.runningVersion)) {
             throw Error('Сохранённый черновик не соответствует завершаемой тренировке.');
           }
           history.add(workout);
@@ -342,7 +346,7 @@
   }
 
   function restoreDraft(draft, archiveId, archive) {
-    return intervalWrite(Hybrid.fullBackup.mixed(draft) || Hybrid.fullBackup.requiresIntervals(archive), () =>
+    return protocolWrite(Math.max(Hybrid.fullBackup.workoutProtocol(draft), Hybrid.fullBackup.requiredProtocol(archive)), () =>
       saveDraftWithArchive(draft, archiveId, archive));
   }
   function saveDraftWithArchive(draft, archiveId, archive) {
@@ -357,7 +361,7 @@
   Hybrid.db = {
     open,
     upgrade,
-    enableIntervals,
+    enableProtocol,
     restore,
     restoreDraft,
     version: () => connection?.version,
@@ -376,17 +380,27 @@
       const storedRevision = settings.get(revisionKey);
       return () => ({ history: history.result, draft: draft.result, backup: backup.result, editing: editing.result, catalog: catalog.result, templates: templates.result, legacySnapshot: legacySnapshot.result, revision: storedRevision.result === undefined ? 0 : storedRevision.result });
     }),
-    draft: value => intervalWrite(Hybrid.fullBackup.mixed(value), () =>
+    draft: value => protocolWrite(Hybrid.fullBackup.workoutProtocol(value), () =>
       write(['settings'], tx => tx.objectStore('settings').put(value, 'draft'))),
     finish,
-    updateWorkout: workout => intervalWrite(Hybrid.fullBackup.mixed(workout), () =>
-      write(['history','settings'], tx => {tx.objectStore('history').put(workout);tx.objectStore('settings').delete('editing')})),
-    editing: (value, snapshotRevision) => intervalWrite(Hybrid.fullBackup.mixedSettings({editing:value}), () =>
+    updateWorkout: workout => protocolWrite(Hybrid.fullBackup.workoutProtocol(workout), () =>
+      write(['history', 'settings'], tx => {
+        const history = tx.objectStore('history');
+        checkedRequest(tx, history.get(workout.id), existing => {
+          if (existing?.runningVersion === 1 || workout.runningVersion === 1) {
+            if (!existing) throw Error('Завершённая пробежка отсутствует в истории.');
+            Hybrid.backup.checkRunningHistory(Hybrid.model.validate(existing, true), Hybrid.model.validate(workout, true));
+          }
+          history.put(workout);
+          tx.objectStore('settings').delete('editing');
+        });
+      })),
+    editing: (value, snapshotRevision) => protocolWrite(Hybrid.fullBackup.settingsProtocol({editing:value}), () =>
       write(['settings'],tx=>value?tx.objectStore('settings').put(value,'editing'):tx.objectStore('settings').delete('editing'),false,snapshotRevision)),
     deleteWorkout: id => write(['history'], tx => tx.objectStore('history').delete(id)),
-    import: (history, draft, catalog, templates, extra={}) => intervalWrite(
-      history.some(Hybrid.fullBackup.mixed) || (extra.corrections || []).some(item => Hybrid.fullBackup.mixed(item.after)) ||
-      Hybrid.fullBackup.mixedSettings({draft,templates,editing:extra.editing}), () => write(stores, tx => {
+    import: (history, draft, catalog, templates, extra={}) => protocolWrite(
+      Math.max(Hybrid.fullBackup.listProtocol(history), Hybrid.fullBackup.listProtocol(extra.corrections, item => item.after),
+        Hybrid.fullBackup.settingsProtocol({draft,templates,editing:extra.editing})), () => write(stores, tx => {
       const workouts = tx.objectStore('history'), settings = tx.objectStore('settings');
       const corrections = extra.corrections || [];
       const incomingIds = new Set([...history.map(workout => workout.id), ...corrections.map(({after}) => after.id)]);
@@ -416,10 +430,10 @@
       return write(['settings'], tx => tx.objectStore('settings').put(value, 'backup'), true);
     },
     catalog: value => write(['settings'], tx => tx.objectStore('settings').put(value, 'catalog')),
-    templates: value => intervalWrite(Hybrid.fullBackup.mixedSettings({templates:value}), () =>
+    templates: value => protocolWrite(Hybrid.fullBackup.settingsProtocol({templates:value}), () =>
       write(['settings'], tx => tx.objectStore('settings').put(value, 'templates'))),
-    migrate: (history, draft, snapshot, snapshotRevision) => intervalWrite(
-      history.some(Hybrid.fullBackup.mixed) || Hybrid.fullBackup.mixed(draft), () => write(['history', 'settings'], tx => {
+    migrate: (history, draft, snapshot, snapshotRevision) => protocolWrite(
+      Math.max(Hybrid.fullBackup.listProtocol(history), Hybrid.fullBackup.workoutProtocol(draft)), () => write(['history', 'settings'], tx => {
       const workouts = tx.objectStore('history'), settings = tx.objectStore('settings');
       history.forEach(workout => workouts.put(workout));
       if (draft) settings.put(draft, 'draft');
@@ -427,7 +441,7 @@
     }, false, snapshotRevision)),
     saveConflict: (id, value) => {
       if (typeof id !== 'string' || !id) return Promise.reject(new Error('Некорректный идентификатор конфликтной копии.'));
-      return intervalWrite(Hybrid.fullBackup.requiresIntervals(value), () => {
+      return protocolWrite(Hybrid.fullBackup.requiredProtocol(value), () => {
         Hybrid.fullBackup.checkArchiveProtocol(value);
         return transaction(['settings'], 'readwrite', tx => tx.objectStore('settings').put(value, conflictPrefix + id));
       });

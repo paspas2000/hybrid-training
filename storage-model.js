@@ -32,11 +32,14 @@
     if (!Number.isFinite(date.getTime()) || date.getUTCDay() !== 1 || date.toISOString().slice(0, 10) !== value) fail('понедельник недели');
   }
   function workout(source, out, completed) {
-    const { lifecycle, intervalRuns, runningRuns, intervalVersion } = source;
+    const { lifecycle, intervalRuns, runningRuns, intervalVersion, runningVersion } = source;
     const joined = intervalVersion === 1;
+    const joinedRunning = runningVersion === 1;
     if (intervalVersion !== undefined && !joined ||
         joined && (lifecycle?.timerVersion !== 1 || lifecycle.state === 'idle' ||
-          !intervalRuns?.length || runningRuns !== undefined)) fail('версия интервалов');
+          !intervalRuns?.length || !joinedRunning && runningRuns !== undefined)) fail('версия интервалов');
+    if (runningVersion !== undefined && (!joinedRunning || lifecycle?.timerVersion !== 1 ||
+        lifecycle.state === 'idle' || !runningRuns?.length)) fail('версия бега');
     if (lifecycle === undefined && intervalRuns === undefined && runningRuns === undefined) fail('отсутствуют новые данные');
     if (Object.values(out.sectionTiming || {}).some(clock => clock.startedAt)) fail('активная метка старого таймера');
     out.schemaVersion = 3;
@@ -56,7 +59,8 @@
       if (lifecycle.elapsedIncomplete !== undefined &&
           (lifecycle.timerVersion !== 1 || lifecycle.elapsedIncomplete !== true)) fail('время тренировки');
       if (lifecycle.timerVersion !== undefined) {
-        if (lifecycle.timerVersion !== 1 || !joined && intervalRuns !== undefined || runningRuns !== undefined ||
+        if (lifecycle.timerVersion !== 1 || !joined && intervalRuns !== undefined ||
+            !joinedRunning && runningRuns !== undefined ||
             completed && source.id !== lifecycle.sessionId ||
             ['running', 'paused', 'recoveryRequired'].includes(lifecycle.state) && lifecycle.checkpointAt === undefined ||
             lifecycle.activeBlock !== undefined && (!['running', 'recoveryRequired'].includes(lifecycle.state) ||
@@ -65,6 +69,7 @@
       out.lifecycle = lifecycle;
     }
     const active = [];
+    let confirmedMs = 0;
     function runState(run, block) {
       member(run.status, completed ? ['finished'] : ['running', 'paused', 'finished', 'recoveryRequired']);
       if (run.status === 'running') active.push(block);
@@ -72,7 +77,7 @@
       if (run.status === 'finished' && run.checkpointAt !== undefined) fail('checkpoint завершённой серии');
     }
     if (intervalRuns !== undefined) {
-      let openRun, confirmedMs = 0;
+      let openRun;
       list(intervalRuns, 1000, run => {
         fields(run, ['id', 'status', 'phases', 'results'],
           ['phaseId', 'checkpointAt', ...(joined ? ['openElapsedMs'] : [])]);
@@ -118,7 +123,14 @@
         out.intervalVersion = intervalVersion;
       }
     }
-    if (runningRuns !== undefined) {
+    if (joinedRunning) {
+      confirmedMs += validateRunningRuns(runningRuns, lifecycle, out.sectionTiming?.endurance, runState);
+      if (!Number.isSafeInteger(confirmedMs) || confirmedMs > lifecycle.elapsedMs ||
+          ['running', 'recoveryRequired'].includes(lifecycle.state) && lifecycle.activeBlock === 'endurance' &&
+          runningRuns.at(-1).status === 'paused') fail('согласованность времени бега');
+      out.runningVersion = runningVersion;
+      out.runningRuns = runningRuns;
+    } else if (runningRuns !== undefined) {
       list(runningRuns, 1000, run => {
         fields(run, ['id', 'status', 'segments'], ['openSegment', 'checkpointAt', 'correctedDistanceM']);
         id(run.id);
@@ -139,6 +151,44 @@
       out.runningRuns = runningRuns;
     }
     if (active.length > 1 || active.some(block => lifecycle?.state !== 'running' || lifecycle.activeBlock !== block)) fail('единственный активный блок');
+  }
+
+  function validateRunningRuns(runs, lifecycle, clock, runState) {
+    const speed = value => { if (!Hybrid.runningEngine.speedValid(value)) fail('скорость бега'); };
+    let total = 0;
+    list(runs, 1000, run => {
+      fields(run, ['id', 'status', 'segments', 'speedKmh'], ['checkpointAt', 'openElapsedMs', 'incomplete', 'corrections']);
+      id(run.id);
+      runState(run, 'endurance');
+      speed(run.speedKmh);
+      if (run.incomplete !== undefined && run.incomplete !== true) fail('неполный бег');
+      list(run.segments, 10000, segment => {
+        fields(segment, ['speedKmh', 'durationMs']);
+        speed(segment.speedKmh);
+        integer(segment.durationMs, 1);
+        total += segment.durationMs;
+      });
+      if (run.status !== 'finished' && run !== runs.at(-1)) fail('порядок пробежек');
+      if (run.status === 'running') {
+        duration(run.openElapsedMs);
+        if (run.checkpointAt !== lifecycle.checkpointAt || run.segments.length >= 10000) fail('контрольная точка бега');
+        total += run.openElapsedMs;
+      } else if (run.openElapsedMs !== undefined) fail('открытый сегмент бега');
+      if (run.status === 'recoveryRequired' && (lifecycle.state !== 'recoveryRequired' ||
+          lifecycle.activeBlock !== 'endurance' || run.checkpointAt !== lifecycle.checkpointAt || !run.incomplete)) {
+        fail('восстановление бега');
+      }
+      if (run.status === 'paused' && run.checkpointAt !== undefined) fail('контрольная точка паузы');
+      if (run.corrections !== undefined) {
+        fields(run.corrections, ['activeMs', 'distanceM']);
+        if (run.status !== 'finished' || run.corrections.activeMs === null && run.corrections.distanceM === null) fail('коррекция бега');
+        if (run.corrections.activeMs !== null) duration(run.corrections.activeMs);
+        if (run.corrections.distanceM !== null &&
+            (!Number.isFinite(run.corrections.distanceM) || run.corrections.distanceM < 0)) fail('коррекция дистанции');
+      }
+    }, run => run.id);
+    if (!Number.isSafeInteger(total) || !clock || total > Math.round(clock.elapsedSec * 1000)) fail('сумма времени бега');
+    return total;
   }
 
   function validateJoinedRun(run) {

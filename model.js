@@ -208,7 +208,7 @@
       out.id = str(value.id, 150, 'id тренировки', true); out.completedAt = new Date(value.completedAt).toISOString();
     }
     if (value.schemaVersion === 3) Hybrid.storageModel.workout(value, out, completed);
-    else if (['lifecycle', 'intervalRuns', 'runningRuns', 'intervalVersion'].some(key => Object.hasOwn(value, key))) {
+    else if (['lifecycle', 'intervalRuns', 'runningRuns', 'intervalVersion', 'runningVersion'].some(key => Object.hasOwn(value, key))) {
       throw new Error('Новые поля тренировки требуют модели v3.');
     }
     return out;
@@ -272,6 +272,8 @@
       delete out.workout.lifecycle;
       delete out.workout.intervalVersion;
       delete out.workout.intervalRuns;
+      delete out.workout.runningVersion;
+      delete out.workout.runningRuns;
       out.workout.schemaVersion=2;
     }
     delete out.workout.sectionTiming;delete out.workout.sessionRpe;delete out.workout.sectionRpe;for(const section of out.workout.sections)for(const e of section.exercises)delete e.rpe;

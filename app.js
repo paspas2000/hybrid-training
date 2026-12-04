@@ -126,7 +126,8 @@ function conflictBackup(data, revision, exportedAt){
  if(legacySnapshot!=null)settings.legacySnapshot=legacySnapshot;
  // Preserve local edits even if an unfinished input cannot currently be validated.
  const archive={app:'hybrid-training',schemaVersion:9,kind:'conflict',exportedAt,sourceRevision:revision??0,history,settings,conflicts:[]};
- if(Hybrid.fullBackup.requiresIntervals(archive))archive.storageVersion=4;
+ const protocol=Hybrid.fullBackup.requiredProtocol(archive);
+ if(protocol)archive.storageVersion=protocol;
  return archive;
 }
 function localBackup(){
@@ -245,16 +246,16 @@ async function restoreBackupDraft(source,fromHistory=false){if(!ready||busy||wri
  next=model.validate(copy,false,true);
  }catch(error){toast('Невозможно восстановить черновик: '+error.message);return}setBusy(true);try{
   const archive=localBackup();
-  const mixed=Hybrid.fullBackup.mixed(next)||Hybrid.fullBackup.requiresIntervals(archive);
-  if(mixed)await requireIntervalRecovery();
-  await enqueue(async()=>{if(mixed)await db.enableIntervals();await db.restoreDraft(next,uid(),archive)});
+  const protocol=Math.max(Hybrid.fullBackup.workoutProtocol(next),Hybrid.fullBackup.requiredProtocol(archive));
+  await requireProtocolRecovery(protocol);
+  await enqueue(async()=>{if(protocol)await db.enableProtocol(protocol);await db.restoreDraft(next,uid(),archive)});
   draft=next;loadDraftTimer();$('#import-preview').hidden=true;renderToday();switchView('today');storageOK();toast('Черновик восстановлен. Предыдущий сохранён отдельной копией.');await renderConflictCopies()
- }catch(error){if(error.code==='INTERVAL_RECOVERY_UNAVAILABLE')toast(error.message);else storageError(error)}finally{setBusy(false)}}
+ }catch(error){if(error.code==='PROTOCOL_RECOVERY_UNAVAILABLE')toast(error.message);else storageError(error)}finally{setBusy(false)}}
 function applyLoadedData(data){const nextHistory=data.history.map(w=>model.validate(w,true)),nextDraft=data.draft?model.validate(data.draft,false,true):model.empty(),nextCatalog=(data.catalog??[]).map(validateDefinition),nextTemplates=(data.templates??[]).map(model.template);let session;if(nextDraft.lifecycle?.timerVersion===1&&nextHistory.some(workout=>workout.id===nextDraft.lifecycle.sessionId))throw Error('Черновик уже присутствует в истории.');if(data.editing){session=validateEditing(data.editing);const base=nextHistory.find(w=>w.id===session.workoutId);if(JSON.stringify(base)!==JSON.stringify(session.base))throw Error('Конфликт сохранённой правки истории.')}history=nextHistory;draft=session?session.workout:nextDraft;catalog=nextCatalog;templates=nextTemplates;legacySnapshot=data.legacySnapshot;editingWorkoutId=session?.workoutId;editingOriginalDraft=session?clone(nextDraft):undefined;editingBase=session?.base}
 function editingState(){return editingWorkoutId?{workoutId:editingWorkoutId,base:clone(editingBase),workout:clone(draft)}:null}
 const timerSession=Hybrid.timerSession;
 let workoutTimer=null,stagedTimerDraft=null;
-let intervalTick;
+let intervalTick,runningBusy,runningPageSuspended=false;
 const supportsTimers=()=>db.version()>=3;
 const timerSample=()=>({mono:Math.round(performance.now()),wall:Date.now()});
 const activeDraft=()=>editingWorkoutId?editingOriginalDraft:draft;
@@ -274,7 +275,8 @@ function loadDraftTimer(){
 function timerConflictDraft(){
  const workout=activeDraft();
  if(stagedTimerDraft)return stagedTimerDraft;
- if(!workoutTimer||busy&&workoutTimer.interval)return workout;
+ if(runningPageSuspended&&workoutTimer?.running)return timerSession.recoveredDraft(workout);
+ if(!workoutTimer||busy&&(workoutTimer.interval||workoutTimer.running))return workout;
  const sample=timerSample();
  return timerSession.checkpoint(workout,workoutTimer,sample).workout;
 }
@@ -297,9 +299,9 @@ async function commitTimer(change){
  stagedTimerDraft=snapshot;
  setBusy(true);
  try{
-  const mixed=Hybrid.fullBackup.mixed(snapshot);
-  if(mixed)await requireIntervalRecovery();
-  await enqueue(async()=>{if(mixed)await db.enableIntervals();await db.draft(snapshot)});
+  const protocol=Hybrid.fullBackup.workoutProtocol(snapshot);
+  await requireProtocolRecovery(protocol);
+  await enqueue(async()=>{if(protocol)await db.enableProtocol(protocol);await db.draft(snapshot)});
   if(ready!==owner||activeDraft()!==workout)return false;
   Object.assign(workout,change.workout);
   workoutTimer=change.runtime;
@@ -307,7 +309,7 @@ async function commitTimer(change){
   committedEvents=change.intervalEvents;
   return true;
  }catch(error){
-  if(error.code==='INTERVAL_RECOVERY_UNAVAILABLE')throw error;
+  if(error.code==='PROTOCOL_RECOVERY_UNAVAILABLE')throw error;
   storageError(error);return false;
  }finally{
   stagedTimerDraft=null;setBusy(false,committedEvents);
@@ -317,7 +319,7 @@ async function commitTimer(change){
  }
 }
 function refreshTimerCheckpoint(save=false){
- if(!ready||busy||!workoutTimer)return;
+ if(!ready||busy||!workoutTimer||runningPageSuspended)return;
  const sample=timerSample(),workout=activeDraft(),view=timerSession.project(workoutTimer,sample);
  const persist=save&&view&&workoutTimer.elapsedMs+view.elapsedMs!==workout.lifecycle.elapsedMs;
  const change=timerSession.checkpoint(workout,workoutTimer,sample,persist);
@@ -335,34 +337,41 @@ function syncIntervalTick(){
  },Math.max(1,Math.min(100,view?.remainingMs??100)));
 }
 function guardTimerClock(){
+ if(runningPageSuspended)return true;
  if(workoutTimer&&!timerSession.project(workoutTimer,timerSample()))return refreshTimerCheckpoint();
 }
-const intervalTickets=new WeakMap();
-Hybrid.intervals=Object.freeze({
- read(){
-  if(!ready||busy||editingWorkoutId||!supportsTimers())return null;
-  const token=Object.freeze({});
-  intervalTickets.set(token,{owner:ready,workout:draft,runs:draft.intervalRuns,clock:workoutTimer?.engineState});
-  return {token,run: draft.intervalRuns?.at(-1)?clone(draft.intervalRuns.at(-1)):null,
-   view: timerSession.intervalView(workoutTimer,timerSample()),recoveryRequired:needsTimerRecovery()};
- },
- async command(token,type,config){
-  const ticket=intervalTickets.get(token);
-  intervalTickets.delete(token);
-  if(!ticket||ticket.owner!==ready||ticket.workout!==draft||ticket.runs!==draft.intervalRuns||
-     ticket.clock!==workoutTimer?.engineState||busy||editingWorkoutId||!supportsTimers()||needsTimerRecovery()){
-   throw Error('Команда интервального таймера устарела.');
+function timerCommands(runsKey, commands, apply, view) {
+ const tickets=new WeakMap();
+ return Object.freeze({
+  read(){
+   if(!ready||busy||editingWorkoutId||runningPageSuspended||!supportsTimers())return null;
+   const token=Object.freeze({});
+   const runs=draft[runsKey];
+   tickets.set(token,{owner:ready,workout:draft,runs,clock:workoutTimer?.engineState});
+   return {token,run:runs?.length?clone(runs.at(-1)):null,view:view(timerSample()),recoveryRequired:needsTimerRecovery()};
+  },
+  async command(token,type,config){
+   const ticket=tickets.get(token);
+   tickets.delete(token);
+   if(!ticket||ticket.owner!==ready||ticket.workout!==draft||ticket.runs!==draft[runsKey]||
+      ticket.clock!==workoutTimer?.engineState||busy||editingWorkoutId||runningPageSuspended||!supportsTimers()||needsTimerRecovery()){
+    throw Error('Команда таймера устарела.');
+   }
+   if(!commands.includes(type))throw Error('Неизвестная команда таймера.');
+   const recovery=guardTimerClock();
+   if(recovery){
+    await recovery;
+    throw Error('Сначала подтверди время прерванной тренировки.');
+   }
+   const change=apply(draft,workoutTimer,type,timerSample(),uid,config);
+   return change.workout===draft?false:commitTimer(change);
   }
-  if(!['start','pause','resume','skip','finish'].includes(type))throw Error('Неизвестная команда интервалов.');
-  const recovery=guardTimerClock();
-  if(recovery){
-   await recovery;
-   throw Error('Сначала подтверди время прерванной тренировки.');
-  }
-  const change=timerSession.intervalCommand(draft,workoutTimer,type,timerSample(),uid,config);
-  return change.workout===draft?false:commitTimer(change);
- }
-});
+ });
+}
+Hybrid.intervals=timerCommands('intervalRuns',['start','pause','resume','skip','finish'],timerSession.intervalCommand,
+ sample=>timerSession.intervalView(workoutTimer,sample));
+Hybrid.running=timerCommands('runningRuns',['start','pause','resume','setSpeed','finish','correct'],timerSession.runningCommand,
+ sample=>timerSession.runningView(draft,workoutTimer,sample));
 const intervalExerciseNames=new Map(sections.flatMap(section=>section.exercises));
 const intervalCanMeasure=id=>intervalExerciseNames.has(id)||id.startsWith('custom:');
 const intervalName=id=>intervalExerciseNames.get(id)||catalog.find(entry=>entry.id===id)?.name||
@@ -450,6 +459,7 @@ function setManualTimer(){
  const input=$('#manual-time');
  if(!ready||busy||!currentBlock||(!editingWorkoutId&&needsTimerRecovery()))return;
  try{
+  if(currentBlock==='endurance'&&draft.runningVersion===1)throw Error('Откорректируй время в результатах пробежки.');
   const seconds=model.parseDuration(input.value);
   input.setCustomValidity('');
   if(supportsTimers()&&!editingWorkoutId){
@@ -479,6 +489,23 @@ function saveTemplates(){if(!ready)return;const snapshot=clone(templates);enqueu
 function plural(n,words){return words[n%10===1&&n%100!==11?0:n%10>=2&&n%10<=4&&(n%100<12||n%100>14)?1:2]}
 function updateTotal(){const n=count(draft),editing=!!editingWorkoutId;$('#exercise-total').textContent=n+' '+plural(n,['упражнение','упражнения','упражнений']);$('#finish').disabled=!ready||busy||!!compactEntries.get(draft)?.saving||(!editing&&needsTimerRecovery())||(!n&&!(draft.groups||[]).length&&!Hybrid.timing.has(draft));$('#finish').toggleAttribute('data-editing',editing);$('#finish').textContent=editing?'Сохранить изменения':'Завершить тренировку';$('#clear-draft').textContent=editing?'Отменить редактирование':'Очистить черновик';$('#clear-draft').disabled=!ready||busy||(editing?false:empty(draft))}
 function setBusy(v,intervalEvents){
+ let runningRecovery;
+ if(v&&!busy&&workoutTimer?.running)runningBusy={active:workoutTimer.running,sample:timerSample()};
+ if(!v&&busy){
+  if(ready&&workoutTimer?.running){
+   const workout=activeDraft(),active=workoutTimer.running;
+   const from=runningBusy?.active===active?runningBusy.sample:active.sample;
+   const released=runningPageSuspended?{workout:timerSession.recoveredDraft(workout),runtime:null}:
+    timerSession.releaseRunning(workout,workoutTimer,from,timerSample());
+   if(released.workout!==workout){
+    Object.assign(workout,released.workout);
+    runningRecovery={owner:ready,workout,change:released};
+   }
+   workoutTimer=released.runtime;
+  }
+  runningBusy=null;
+  runningPageSuspended=false;
+ }
  if(!v&&busy&&ready&&workoutTimer?.interval){
   const workout=activeDraft();
   const released=timerSession.releaseInterval(workout,workoutTimer,timerSample());
@@ -504,6 +531,10 @@ function setBusy(v,intervalEvents){
  }
  syncIntervalTick();
  updateTotal();
+ if(runningRecovery)queueMicrotask(()=>{
+  if(ready===runningRecovery.owner&&activeDraft()===runningRecovery.workout&&!busy)
+   commitTimer(runningRecovery.change).catch(storageError);
+ });
 }
 function definition(id,name){let d=catalog.find(x=>x.id===id);if(!d){d={id,name,sectionId:null,fields:Hybrid.presets[id]||['weightKg','reps'],distanceUnit:'m',volumeEnabled:false,bodyweight:Hybrid.bodyweightIds.includes(id),equipment:Hybrid.equipment[id]||'',favorite:false,variants:[]};catalog.push(d);saveCatalog()}return d}
 function visible(d){return d.fields.filter(k=>keys.includes(k))}
@@ -1339,7 +1370,7 @@ function renderWorkspaceBlocks(){
 }
 
 function renderBlockTimer(){
- if(!currentBlock)return;renderWorkspaceBlocks();const section=sections.find(s=>s.id===currentBlock);$('#block-title').textContent=section.title;$('#block-workspace').dataset.section=currentBlock;$('#timer-toggle').disabled=!ready||busy||!!editingWorkoutId||needsTimerRecovery();$('#manual-time').disabled=!ready||busy||(!editingWorkoutId&&needsTimerRecovery());$('#manual-time').setCustomValidity('');$('#manual-time').value=model.formatDuration(timerBlockTotal(currentBlock));updateTimerDisplay();
+ if(!currentBlock)return;renderWorkspaceBlocks();const section=sections.find(s=>s.id===currentBlock);$('#block-title').textContent=section.title;$('#block-workspace').dataset.section=currentBlock;$('#timer-toggle').disabled=!ready||busy||!!editingWorkoutId||needsTimerRecovery();$('#manual-time').disabled=!ready||busy||(!editingWorkoutId&&needsTimerRecovery())||(currentBlock==='endurance'&&draft.runningVersion===1);$('#manual-time').setCustomValidity('');$('#manual-time').value=model.formatDuration(timerBlockTotal(currentBlock));updateTimerDisplay();
 }
 function updateTimerDisplay(){
  intervalUI.refresh();
@@ -1453,7 +1484,7 @@ function makeFreshDraft(source){
  for(const section of copy.sections)for(const exercise of section.exercises){const old=exercise.id;exercise.id=uid();exerciseIds.set(old,exercise.id);if(exercise.groupId)exercise.groupId=groupIds.get(exercise.groupId);if(!exercise.records.length&&exercise.note.trim())exercise.records.push({id:uid(),note:exercise.note,pending:true});exercise.records.forEach(record=>{record.id=uid();delete record.attempts;record.pending=true})}
  for(const group of copy.groups||[])if(group.order)group.order=group.order.map(id=>exerciseIds.get(id)).filter(Boolean);
  copy.order=flowItems(source).map(item=>item.type==='group'?'g:'+groupIds.get(item.group.id):'e:'+exerciseIds.get(item.exercise.id));
- delete copy.legacyLayout;delete copy.legacyBlockLayout;delete copy.sectionTiming;delete copy.lifecycle;delete copy.intervalVersion;delete copy.intervalRuns;delete copy.runningRuns;copy.schemaVersion=2;for(const section of copy.sections)for(const e of section.exercises)delete e.rpe;copy.date=model.today();copy.note='';delete copy.id;delete copy.completedAt;delete copy.sessionRpe;delete copy.sectionRpe;
+ delete copy.legacyLayout;delete copy.legacyBlockLayout;delete copy.sectionTiming;delete copy.lifecycle;delete copy.intervalVersion;delete copy.intervalRuns;delete copy.runningVersion;delete copy.runningRuns;copy.schemaVersion=2;for(const section of copy.sections)for(const e of section.exercises)delete e.rpe;copy.date=model.today();copy.note='';delete copy.id;delete copy.completedAt;delete copy.sessionRpe;delete copy.sectionRpe;
  return model.validate(copy,false,true);
 }
 async function repeatWorkout(workout){
@@ -1669,9 +1700,9 @@ function offlineRecoveryReady(protocol) {
   try{worker.postMessage({type:'RECOVERY_READY',protocol},[channel.port2])}catch{finish(false)}
  });
 }
-async function requireIntervalRecovery() {
- if(db.version()!==4&&!await offlineRecoveryReady(4)){
-  throw Object.assign(Error('Совместимый офлайн-режим восстановления недоступен. Обнови приложение.'), {code:'INTERVAL_RECOVERY_UNAVAILABLE'});
+async function requireProtocolRecovery(protocol) {
+ if(protocol&&db.version()<protocol&&!await offlineRecoveryReady(protocol)){
+  throw Object.assign(Error('Совместимый офлайн-режим восстановления недоступен. Обнови приложение.'), {code:'PROTOCOL_RECOVERY_UNAVAILABLE'});
  }
 }
 async function applyStorageUpgrade() {
@@ -1698,7 +1729,7 @@ async function applyStorageUpgrade() {
    storageError(error);
   } else if (!db.version()&&!writeBlocked) {
    try {
-    await db.open({protocol:4});
+    await db.open({protocol:5});
     const data=await db.read();
     if(!adoptLoadedState(data))return;
    } catch(openError) { storageError(openError); }
@@ -1730,10 +1761,10 @@ async function restoreFull(data) {
  if(!ready||busy||writeBlocked) return;
  setBusy(true);
  try {
-  const mixed=fullBackup.requiresIntervals(data);
-  if(mixed)await requireIntervalRecovery();
+  const protocol=fullBackup.requiredProtocol(data);
+  await requireProtocolRecovery(protocol);
   const saved=await enqueue(async()=>{
-   if(mixed)await db.enableIntervals({requireEmpty:true});
+   if(protocol)await db.enableProtocol(protocol,{requireEmpty:true});
    ready=null;
    try { await db.restore(data); }
    catch(error) {
@@ -1834,8 +1865,23 @@ document.addEventListener('visibilitychange',()=>{
  refreshTimerCheckpoint(document.hidden);
  updateTimerDisplay();
 });
-window.addEventListener('pagehide',()=>refreshTimerCheckpoint(true));
-window.addEventListener('pageshow',()=>{refreshTimerCheckpoint();updateTimerDisplay()});
+window.addEventListener('pagehide',event=>{
+ refreshTimerCheckpoint(true);
+ if(event.persisted&&(workoutTimer?.running||stagedTimerDraft?.runningRuns?.at(-1)?.status==='running')){
+  runningPageSuspended=true;
+ }
+});
+window.addEventListener('pageshow',()=>{
+ if(runningPageSuspended){
+  if(!busy){
+   runningPageSuspended=false;
+   if(ready&&workoutTimer?.running){
+    commitTimer({workout:timerSession.recoveredDraft(activeDraft()),runtime:null}).catch(storageError);
+   }
+  }
+ }else refreshTimerCheckpoint();
+ updateTimerDisplay();
+});
 
 new ResizeObserver(syncEntryViewport).observe($('#compact-entry'));
 window.visualViewport?.addEventListener('resize',syncEntryViewport);
@@ -1843,7 +1889,7 @@ window.visualViewport?.addEventListener('scroll',syncEntryViewport);
 document.addEventListener('focusin',syncEntryViewport);
 document.addEventListener('focusout',()=>requestAnimationFrame(syncEntryViewport));
 
-setBusy(true);renderToday();db.open({protocol:4}).then(async()=>{let data=await db.read();const older=[...data.history,data.draft].filter(w=>w&&![2,3].includes(w.schemaVersion));
+setBusy(true);renderToday();db.open({protocol:5}).then(async()=>{let data=await db.read();const older=[...data.history,data.draft].filter(w=>w&&![2,3].includes(w.schemaVersion));
 if(older.length){
  if(!editableSnapshot(data))return;
  if(db.version()!==2||older.some(w=>w.schemaVersion!==undefined&&w.schemaVersion!==1))throw Error('Версия записи не поддерживается.');

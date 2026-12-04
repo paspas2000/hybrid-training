@@ -63,6 +63,8 @@
     }
     if (workout.intervalVersion === 1 && workout.intervalRuns.some(run =>
       run.results.some((result, index) => run.phases[index].kind === 'work' && result.durationMs > 0))) noteBlock('anaerobic');
+    if (workout.runningVersion === 1 && workout.runningRuns.some(run =>
+      run.segments.some(segment => segment.durationMs > 0) || run.openElapsedMs > 0)) noteBlock('endurance');
     const overlapping = measured.has('strength') && (measured.has('lower') || measured.has('upper')) ||
       (workout.legacyLayout === 'four' || workout.legacyBlockLayout) && measured.has('capacity') && measured.has('anaerobic');
     const lifecycle = workout.schemaVersion === 3 ? workout.lifecycle : undefined;

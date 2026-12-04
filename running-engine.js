@@ -30,6 +30,25 @@
     }), error: null };
   }
 
+  function restore(segments, speedKmh, incomplete, status) {
+    const { state, error } = create(speedKmh);
+    if (error || !Array.isArray(segments) || typeof incomplete !== 'boolean' ||
+        !['paused', 'finished'].includes(status)) return { state: null, error: 'INVALID_CHECKPOINT' };
+    let calculated = emptyMetrics;
+    const restored = [];
+    for (const segment of segments) {
+      if (!speedValid(segment?.speedKmh) || !integer(segment.durationMs) || !segment.durationMs ||
+          !integer(calculated.activeMs + segment.durationMs)) return { state: null, error: 'INVALID_CHECKPOINT' };
+      const fact = segmentAt({ segmentStartMs: calculated.activeMs, speedKmh: segment.speedKmh },
+        calculated.activeMs + segment.durationMs);
+      calculated = includeSegment(calculated, fact);
+      if (!calculated) return { state: null, error: 'INVALID_CHECKPOINT' };
+      restored.push(fact);
+    }
+    return { state: issue({ ...state, status, lastNowMs: calculated.activeMs,
+      segments: Object.freeze(restored), calculated, incomplete }), error: null };
+  }
+
   function readCommand(input) {
     if (input === null || typeof input !== 'object') return null;
     try {
@@ -145,5 +164,5 @@
   }
 
   globalThis.Hybrid ??= {};
-  Hybrid.runningEngine = Object.freeze({ create, transition, project });
+  Hybrid.runningEngine = Object.freeze({ create, transition, project, restore, speedValid });
 })();
