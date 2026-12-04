@@ -1,3 +1,4 @@
+const { waitForAsync } = require('./storage-wait.cjs');
 const {openRecord,beginEntry}=require('./log-ui.cjs');
 const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 (async()=>{const root=process.cwd(),server=http.createServer((req,res)=>{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);const file=path.join(root,pathname==='/'?'index.html':pathname);if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return}fs.readFile(file,(err,data)=>{if(err){res.writeHead(404).end();return}res.setHeader('Content-Type',({'.js':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json'})[path.extname(file)]||'text/plain');res.end(data)})});await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;try{browser=await chromium.launch({channel:process.env.HYBRID_BROWSER||'chrome',headless:true, chromiumSandbox: true});const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -48,14 +49,14 @@ await page.getByLabel('Круг комплекса').selectOption('2');
 await page.getByRole('button',{name:'Удалить круг',exact:true}).click();
 await page.locator('#toast').getByRole('button',{name:'Вернуть',exact:true}).click();
 await page.getByLabel('Круг комплекса').selectOption('2');assert.equal(await roundResult(0,1),'12');
-await page.waitForFunction(async()=>(await Hybrid.db.read()).draft.sections.find(s=>s.id==='capacity').exercises[0].records.length===2);
+await waitForAsync(page, async()=>(await Hybrid.db.read()).draft.sections.find(s=>s.id==='capacity').exercises[0].records.length===2);
 const checkpoint=(await page.evaluate(()=>Hybrid.db.read())).draft.lifecycle;
 assert.equal(checkpoint.activeBlock,'capacity');
 await page.reload();await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);
 await page.locator('#timer-recovery').waitFor();
 assert(await page.locator('#finish').isDisabled());
 await page.locator('#discard-gap').click();
-await page.waitForFunction(async()=>(await Hybrid.db.read()).draft.lifecycle.state==='paused');
+await waitForAsync(page, async()=>(await Hybrid.db.read()).draft.lifecycle.state==='paused');
 const recovered=(await page.evaluate(()=>Hybrid.db.read())).draft.lifecycle;
 assert.equal(recovered.elapsedMs,checkpoint.elapsedMs);
 assert.equal(recovered.elapsedIncomplete,checkpoint.elapsedIncomplete);
@@ -70,7 +71,7 @@ await page.locator('[data-view=data]').click();const downloadPromise=page.waitFo
 // Legacy exports contain model v2 workouts. W2 lifecycle data requires export v9.
 const legacyComplex={...structuredClone(complex),schemaVersion:2};
 delete legacyComplex.lifecycle;
-for(const version of [2,3]){const w={...legacyComplex,id:'old-v'+version};const old={app:'hybrid-training',schemaVersion:version,history:[w],catalog:[],templates:[],draft:null};await page.locator('#import-file').setInputFiles({name:'old.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(old))});await page.locator('#confirm-import').click();await page.getByText('Добавлено тренировок: 1.',{exact:true}).waitFor();await page.waitForFunction(async v=>(await Hybrid.db.read()).history.some(w=>w.id==='old-v'+v),version)}
+for(const version of [2,3]){const w={...legacyComplex,id:'old-v'+version};const old={app:'hybrid-training',schemaVersion:version,history:[w],catalog:[],templates:[],draft:null};await page.locator('#import-file').setInputFiles({name:'old.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(old))});await page.locator('#confirm-import').click();await page.getByText('Добавлено тренировок: 1.',{exact:true}).waitFor();await waitForAsync(page, async v=>(await Hybrid.db.read()).history.some(w=>w.id==='old-v'+v),version)}
 const before=await page.evaluate(()=>Hybrid.db.read()),conflict={app:'hybrid-training',schemaVersion:8,history:[{...legacyComplex,id:'old-v2',note:'Конфликт'}]};await page.locator('#import-file').setInputFiles({name:'conflict.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(conflict))});await page.getByText('Конфликт: тренировки с одинаковым ID отличаются. Импорт отменён.',{exact:true}).waitFor();assert.equal(await page.locator('#confirm-import').count(),0);assert.deepEqual((await page.evaluate(()=>Hybrid.db.read())).history,before.history);
 await page.locator('[data-view=stats]').click();await page.locator('#stats-exercises-panel > summary').click();await page.locator('[data-lab-block=lower]').click();await page.getByText('Настройки графика',{exact:true}).click();await page.locator('#stats-search').fill('Моя тяга');await page.locator('#stats-exercise').selectOption(customId);await page.locator('#stats-metric').selectOption('reps');assert.equal(await page.locator('#stats-graph svg').count(),1);assert.equal(errors.length,0,errors.join('\n'));console.log('PASS: five blocks with the requested catalogue, custom/hide without history loss, compact multi-select complex, per-round edits/reload, round copy/delete/undo, no duplicated stats, inherited block, complete export, v2/v3 imports and atomic conflict rejection.');
 }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

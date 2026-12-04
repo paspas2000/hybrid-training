@@ -66,15 +66,42 @@ async function main() {
     await page.reload();
     await ready(page);
     await nav(page, 'plan');
+    await page.waitForFunction(()=>navigator.serviceWorker.controller);
     await page.locator('#weekly-report').getByText('План на эту неделю ещё не подтверждён.').waitFor();
+    const aborted = await page.evaluate(async () => {
+      const before = await Hybrid.db.snapshot();
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function(value, key) {
+        if (key === 'plans') throw new DOMException('Test quota failure', 'QuotaExceededError');
+        return put.call(this, value, key);
+      };
+      let rejected = false;
+      try {
+        await Hybrid.db.weekly({plans:[{id:'abort-plan',weekStart:Hybrid.weeklyPlan.weekStart(),
+          revisions:[{id:'abort-revision',status:'approved',plannedSessions:0,createdAt:new Date().toISOString(),
+            goals:[{block:'lower',exerciseId:'squat',metric:'reps',target:10}]}]}]});
+      } catch (error) { rejected = error.name === 'QuotaExceededError'; }
+      finally { IDBObjectStore.prototype.put = put; }
+      const version = await Hybrid.db.open({protocol:5});
+      const after = await Hybrid.db.snapshot();
+      return { rejected, version, sameSnapshot:JSON.stringify(before)===JSON.stringify(after) };
+    });
+    assert.deepEqual(aborted,{rejected:true,version:3,sameSnapshot:true});
+    await page.reload();
+    await ready(page);
+    await nav(page, 'plan');
     await page.locator('#weekly-sessions').fill('3');
     await page.locator('#weekly-add').click();
     await page.locator('#weekly-goals-input select[required]').selectOption('front-squat');
-    await page.locator('#weekly-goals-input input').fill('15');
+    await page.locator('[data-goal-field=target]').fill('15');
+    await page.locator('[data-goal-field=weight]').fill('80');
     await confirm(page);
     await waitMessage(page, 'План подтверждён.');
     const saved = await snapshot(page);
     assert.equal(saved.plans[0].revisions.length, 1);
+    assert.equal(await page.evaluate(()=>Hybrid.db.version()), 6);
+    assert.deepEqual(saved.plans[0].revisions[0].goals[0].intensity, {weightKg:80,basis:'total'});
+    assert.equal(await page.evaluate(async()=>Hybrid.fullBackup.build(await Hybrid.db.snapshot(),new Date().toISOString()).storageVersion),6);
     assert.equal(saved.references.find(ref => ref.exerciseId === 'front-squat').thresholdWeightKg, 80);
     await screenshot(page, '01-plan-mobile');
 
@@ -90,7 +117,7 @@ async function main() {
       await page.locator('#compact-save').click();
       await page.waitForFunction(() => !document.querySelector('#compact-entry').hasAttribute('data-saving'));
     }
-    await page.locator('#weekly-hint-body').getByText(/15 \/ 4 \/ 11/).waitFor();
+    await page.locator('#weekly-hint-body').getByText(/15 \/ 9 \/ 6/).waitFor();
     await screenshot(page, '02-block-hint');
     await page.locator('#weekly-hint button').click();
     await page.locator('#weekly-hint-body').waitFor({ state: 'hidden' });
@@ -98,8 +125,9 @@ async function main() {
     await page.locator('#finish').click();
     await page.locator('#history-view').waitFor();
     await nav(page, 'plan');
-    await page.getByText('Полный факт · 9', { exact: false }).waitFor();
-    await page.getByText('На оставшуюся тренировку · 5,5', { exact: false }).waitFor();
+    assert.equal(await page.locator('.weekly-goal .weekly-metrics dd').nth(1).textContent(), '9');
+    await page.getByText('Объём на цели и выше · 4 / 15 · 26,67%', { exact: true }).waitFor();
+    await page.getByText('Ниже цели · 5 (55,56%)', { exact: true }).waitFor();
     const weeklyFacts = await page.locator('.weekly-summary .weekly-metrics dd').allTextContents();
     assert.deepEqual(weeklyFacts, ['3', '1', '2', '33,33%', '-2']);
     const after = await snapshot(page);
@@ -126,8 +154,13 @@ async function main() {
     await nav(other, 'plan');
     await page.locator('#weekly-current').click();
     await page.locator('#weekly-sessions').fill('4');
+    await page.locator('[data-goal-field=target]').first().fill('20');
     await confirm(page);
     await waitMessage(page, 'План подтверждён.');
+    await page.getByText('Сравнить первоначальный и актуальный планы', {exact:true}).click();
+    const comparison = page.locator('.weekly-editions');
+    assert.deepEqual(await comparison.locator('.weekly-goal .weekly-metrics dd').allTextContents(),
+      ['15','9','6','60%','-6','20','9','11','45%','-11']);
     await other.locator('#weekly-sessions').fill('5');
     await confirm(other);
     await other.waitForFunction(() => document.querySelector('#conflict-status')?.textContent.includes('Отдельная копия сохранена'));
@@ -149,6 +182,35 @@ async function main() {
     assert.equal(await other.locator('.weekly-summary .weekly-metrics dd').first().textContent(), '3');
     assert.equal(await other.locator('#weekly-form').isHidden(), true);
 
+    await other.locator('#weekly-next').click();
+    await other.locator('#weekly-goals-input button[aria-label="Удалить цель"]').click();
+    const exercises = [['barbell-snatch','skill'],['squat','lower'],['bench','upper'],['farmer','capacity'],
+      ['burpee','anaerobic'],['run','endurance']];
+    for (const [id, block] of exercises) {
+      await other.locator('#weekly-add').click();
+      const entry = other.locator('.weekly-goal-input').last();
+      await entry.locator('select[required]').selectOption(id);
+      await entry.locator('[data-goal-field=target]').fill('10');
+      if (block === 'anaerobic') {
+        await entry.locator('[data-goal-field=work]').fill('30');
+        await entry.locator('[data-goal-field=rest]').fill('15');
+      }
+      if (block === 'endurance') await entry.locator('[data-goal-field=speed]').fill('10');
+    }
+    await confirm(other);
+    await waitMessage(other, 'План подтверждён.');
+    const next = (await snapshot(other)).plans.find(plan => plan.weekStart > start);
+    assert.deepEqual(next.revisions.at(-1).goals.map(goal=>[goal.exerciseId,goal.block]),exercises);
+    assert.equal(next.revisions[0].goals[0].exerciseId,'front-squat');
+    assert.equal(next.revisions.at(-1).goals.some(goal=>goal.exerciseId==='front-squat'),false);
+    assert.deepEqual(next.revisions.at(-1).goals[4].intensity,{workMs:30000,restMs:15000});
+    assert.equal(next.revisions.at(-1).goals[5].mode,'treadmill');
+    await screenshot(other, '04-all-blocks');
+    const obsolete = await other.evaluate(async () => {
+      try { await Hybrid.db.open({protocol:5}); return false; }
+      catch (error) { return error.message.includes('версия хранилища не поддерживается'); }
+    });
+    assert.equal(obsolete,true);
     await context.setOffline(true);
     await page.reload();
     await ready(page);

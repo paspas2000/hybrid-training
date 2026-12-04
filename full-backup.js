@@ -6,9 +6,12 @@
   const workoutProtocol = workout => workout?.runningVersion !== undefined ? 5 : workout?.intervalVersion !== undefined ? 4 : 0;
   const listProtocol = (list, getWorkout = item => item) => Array.isArray(list)
     ? list.reduce((version, item) => Math.max(version, workoutProtocol(getWorkout(item))), 0) : 0;
-  const settingsProtocol = settings => Math.max(workoutProtocol(settings?.draft), workoutProtocol(settings?.editing?.base),
+  const hasItems = (items, predicate) => Array.isArray(items) && items.some(predicate);
+  const planProtocol = settings => hasItems(settings?.plans, plan =>
+    hasItems(plan?.revisions, revision => hasItems(revision?.goals, goal => goal?.block !== undefined))) ? 6 : 0;
+  const settingsProtocol = settings => Math.max(planProtocol(settings), workoutProtocol(settings?.draft), workoutProtocol(settings?.editing?.base),
     workoutProtocol(settings?.editing?.workout), listProtocol(settings?.templates, item => item?.workout));
-  const archiveProtocol = value => Math.max(value?.storageVersion === 5 ? 5 : value?.storageVersion !== undefined ? 4 : 0,
+  const archiveProtocol = value => Math.max([4, 5, 6].includes(value?.storageVersion) ? value.storageVersion : 0,
     listProtocol(value?.history), settingsProtocol(value?.settings), settingsProtocol(value));
   const requiredProtocol = value => Array.isArray(value?.conflicts)
     ? value.conflicts.reduce((version, copy) => Math.max(version, archiveProtocol(copy?.value)), archiveProtocol(value))
@@ -16,6 +19,7 @@
   const protocolError = version => new Error('Для снимка требуется протокол хранилища v' + version + '.');
 
   function checkArchiveProtocol(archive) {
+    if (archive?.storageVersion !== undefined && ![4, 5, 6].includes(archive.storageVersion)) throw protocolError(archive.storageVersion);
     const protocol = requiredProtocol(archive);
     if (protocol && (archive?.storageVersion !== protocol || archive?.schemaVersion !== 9 ||
         archive.kind !== 'conflict' || !Array.isArray(archive.conflicts) || archive.conflicts.length)) {
@@ -46,13 +50,15 @@
     checkJson(legacySnapshot, 2);
   }
 
-  function validateEnvelope(value, isConflict) {
+  function validateEnvelope(value, isConflict, stored = false) {
+    const validateWorkout = stored ? Hybrid.model.validateStored : Hybrid.model.validate;
     checkJson(value);
     fields(value, ['app', 'schemaVersion', 'kind', 'exportedAt', 'sourceRevision', 'history', 'settings', 'conflicts'], ['storageVersion']);
     if (value.app !== 'hybrid-training' || value.schemaVersion !== 9 ||
         value.kind !== (isConflict ? 'conflict' : 'full')) {
       throw new Error(isConflict ? 'Нужна конфликтная копия «Гибрид» версии 9.' : 'Нужен полный снимок «Гибрид» версии 9.');
     }
+    if (value.storageVersion !== undefined && ![4, 5, 6].includes(value.storageVersion)) throw protocolError(value.storageVersion);
     const protocol = requiredProtocol(value);
     if (protocol && value.storageVersion !== protocol) throw protocolError(protocol);
     if (isConflict && (!Array.isArray(value.conflicts) || value.conflicts.length)) {
@@ -62,19 +68,19 @@
     time(value.exportedAt);
     const { settings } = value;
     fields(settings, [], settingsKeys);
-    list(value.history, 10000, workout => Hybrid.model.validate(workout, true), workout => workout.id);
+    list(value.history, 10000, workout => validateWorkout(workout, true), workout => workout.id);
     if (settings.draft != null) {
-      const draft = Hybrid.model.validate(settings.draft, false, true);
+      const draft = validateWorkout(settings.draft, false, true);
       if (draft.lifecycle?.timerVersion === 1 && value.history.some(workout => workout.id === draft.lifecycle.sessionId)) {
         throw new Error('Черновик уже присутствует в истории.');
       }
     }
     if (settings.editing != null) {
       // The target may have been deleted in another tab. Preserve the orphan as recovery evidence.
-      Hybrid.backup.validateEditing(settings.editing);
+      Hybrid.backup.validateEditing(settings.editing, validateWorkout);
     }
     if (settings.catalog !== undefined) list(settings.catalog, 10000, Hybrid.backup.validateDefinition, definition => definition.id);
-    if (settings.templates !== undefined) list(settings.templates, 10000, Hybrid.model.template, template => template.id);
+    if (settings.templates !== undefined) list(settings.templates, 10000, stored ? Hybrid.model.templateStored : Hybrid.model.template, template => template.id);
     validateLegacyMetadata(settings.legacySnapshot, settings.backup);
     for (const key of ['plans', 'references', 'preferences']) {
       if (settings[key] !== undefined) Hybrid.storageModel[key](settings[key]);
@@ -108,7 +114,7 @@
     };
     const protocol = requiredProtocol(data);
     if (protocol) data.storageVersion = protocol;
-    return validate(data);
+    return validateEnvelope(data, false, true);
   }
 
   function parse(text) {
@@ -117,7 +123,7 @@
   }
 
   function serialize(value) {
-    const text = JSON.stringify(validate(value));
+    const text = JSON.stringify(validateEnvelope(value, false, true));
     if (new TextEncoder().encode(text).length > maxBytes) throw new Error('Полный снимок превышает 50 МБ.');
     return text;
   }
@@ -128,5 +134,5 @@
   }
 
   Hybrid.fullBackup = { validate, validateConflict, build, parse, serialize, fingerprint, validateLegacyMetadata,
-    maxBytes, settingsKeys, workoutProtocol, listProtocol, settingsProtocol, requiredProtocol, checkArchiveProtocol };
+    maxBytes, settingsKeys, workoutProtocol, listProtocol, settingsProtocol, planProtocol, requiredProtocol, checkArchiveProtocol };
 })();

@@ -243,6 +243,50 @@
     return elapsed + (run.openElapsedMs ?? 0);
   }
 
+  const goalMetrics = Object.freeze({ skill: 'successfulAttempts', lower: 'reps', upper: 'reps',
+    capacity: 'distanceM', anaerobic: 'activeMs', endurance: 'distanceM' });
+
+  function validateGoal(goal) {
+    fields(goal, ['exerciseId', 'metric', 'target'], ['guidance', 'block', 'intensity', 'mode']);
+    id(goal.exerciseId);
+    number(goal.target, Number.EPSILON);
+    if (goal.block === undefined) {
+      fields(goal, ['exerciseId', 'metric', 'target'], ['guidance']);
+      member(goal.metric, ['successfulAttempts', 'reps', 'sets', 'volume', 'distanceM', 'activeMs', 'rounds']);
+      if (goal.guidance !== undefined) {
+        fields(goal.guidance, [], ['weightKgMin', 'weightKgMax', 'repsMin', 'repsMax', 'speedKmh', 'implements']);
+        for (const [key, val] of Object.entries(goal.guidance)) {
+          if (key.startsWith('reps') || key === 'implements') integer(val, 1);
+          else number(val);
+        }
+      }
+      return;
+    }
+    fields(goal, ['exerciseId', 'block', 'metric', 'target'], ['intensity', 'mode']);
+    member(goal.block, Object.keys(goalMetrics));
+    member(goal.metric, [goalMetrics[goal.block]]);
+    if (['reps', 'successfulAttempts', 'activeMs'].includes(goal.metric)) integer(goal.target, 1);
+    if (goal.block === 'endurance') {
+      id(goal.mode);
+      if (goal.mode === 'treadmill' ? goal.exerciseId !== 'run' : !goal.mode.startsWith('journal:')) fail('режим цели');
+    } else if (goal.mode !== undefined) fail('режим цели');
+    const target = goal.intensity;
+    if (target === undefined) return;
+    if (goal.block === 'anaerobic') {
+      fields(target, ['workMs', 'restMs'], ['weightKg']);
+      integer(target.workMs, 1);
+      duration(target.restMs);
+      if (target.weightKg !== undefined) number(target.weightKg);
+    } else if (goal.block === 'endurance') {
+      fields(target, ['speedKmh']);
+      number(target.speedKmh, Number.EPSILON);
+    } else {
+      fields(target, ['weightKg', 'basis']);
+      member(target.basis, goal.block === 'capacity' ? ['implement'] : ['total', 'implement', 'added']);
+      number(target.weightKg);
+    }
+  }
+
   function plans(value) {
     list(value, 10000, plan => {
       fields(plan, ['id', 'weekStart', 'revisions']);
@@ -251,20 +295,7 @@
         fields(revision, ['id', 'status', 'plannedSessions', 'createdAt', 'goals']);
         id(revision.id); member(revision.status, ['draft', 'approved']);
         integer(revision.plannedSessions); time(revision.createdAt);
-        list(revision.goals, 1000, goal => {
-          fields(goal, ['exerciseId', 'metric', 'target'], ['guidance']);
-          id(goal.exerciseId);
-          member(goal.metric, ['successfulAttempts', 'reps', 'sets', 'volume', 'distanceM', 'activeMs', 'rounds']);
-          number(goal.target, Number.EPSILON);
-          if (goal.guidance !== undefined) {
-            const keys = ['weightKgMin', 'weightKgMax', 'repsMin', 'repsMax', 'speedKmh', 'implements'];
-            fields(goal.guidance, [], keys);
-            for (const [key, val] of Object.entries(goal.guidance)) {
-              if (key.startsWith('reps') || key === 'implements') integer(val, 1);
-              else number(val);
-            }
-          }
-        }, goal => goal.exerciseId);
+        list(revision.goals, 1000, validateGoal, goal => JSON.stringify([goal.exerciseId, goal.block, goal.mode]));
       }, revision => revision.id);
       if (!plan.revisions.length) fail('редакции плана');
     }, plan => plan.weekStart);
@@ -296,5 +327,5 @@
     if (value.collapsedHint !== undefined && typeof value.collapsedHint !== 'boolean') fail('настройка подсказки');
   }
 
-  Hybrid.storageModel = { fields, id, time, list, workout, plans, references, preferences };
+  Hybrid.storageModel = { goalMetrics, validateGoal, fields, id, time, list, workout, plans, references, preferences };
 })();

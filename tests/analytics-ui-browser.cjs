@@ -18,6 +18,18 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    await page.locator('#analytics-prev').click();await page.locator('#analytics-next').click();
    await page.locator('#stats-exercises-panel > summary').click();await page.locator('[data-lab-block=lower]').click();await page.locator('#stats-exercise').selectOption('front-squat');
    assert.equal(await page.locator('#stats-metric').inputValue(),'weight');assert.equal(await page.locator('#stats-graph .chart-point').count(),1);
+   assert.match(await page.locator('#exercise-unit').innerText(),/Результаты · наблюдений: 1/);
+   assert.match(await page.locator('#exercise-context').innerText(),/22 октября.*18 ноября/);
+   await page.locator('#progress-workout').selectOption('synthetic-w6');
+   assert.equal(await page.locator('#stats-graph .chart-point').getAttribute('data-workout-id'),'synthetic-w6');
+   assert.equal(await page.locator('#stats-graph polyline').count(),0);
+   await page.locator('#stats-metric').selectOption('repsTotal');
+   assert.match(await page.locator('#exercise-unit').innerText(),/Нагрузка/);
+   assert.match(await page.locator('#stats-graph .chart-readout').innerText(),/10/);
+   await page.locator('#progress-block-overview > summary').click();
+   await page.locator('#progress-block-results').getByText('Фронтальный присед',{exact:true}).click();
+   assert.match(await page.locator('#progress-block-results').innerText(),/Вес при заданных повторениях/);
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
    await page.screenshot({path:'/tmp/w6-ui-'+viewport.width+'.png',fullPage:true,animations:'disabled'});
    assert.deepEqual(errors,[]);await context.close();
   }

@@ -116,5 +116,5 @@ assert.throws(() => Hybrid.backup.validateEditing(forgedEdit), /Завершён
 const correctionOnly = { ...completed, intervalRuns: undefined, intervalVersion: undefined,
   sectionTiming: { endurance: completed.sectionTiming.endurance },
   runningRuns: [{ ...completed.runningRuns[0], segments: [], corrections: { activeMs: 1000, distanceM: 5 } }] };
-assert.equal(Hybrid.historyFacts.onlyUnconfirmedTiming(correctionOnly), true);
+assert.equal(Hybrid.historyFacts.onlyUnconfirmedTiming(correctionOnly), false);
 console.log('PASS: joined W2/F segments, corrections, recovery, E coexistence and v9/v5 protocol.');

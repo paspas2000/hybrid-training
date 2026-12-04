@@ -9,7 +9,8 @@ for (const name of ['data', 'timing', 'storage-model', 'model', 'history-facts',
   vm.runInContext(fs.readFileSync(name + '.js', 'utf8'), context, { filename: name + '.js' });
   if (name === 'data') context.Hybrid = context.window.Hybrid;
 }
-const { weeklyPlan, storageModel, recording } = context.Hybrid;
+const Hybrid = context.Hybrid;
+const { weeklyPlan, storageModel, recording } = Hybrid;
 const { weekStart, shiftDay, freezeReferences, summarize } = weeklyPlan;
 
 assert.equal(weekStart('2027-01-03'), '2026-12-28');
@@ -59,12 +60,12 @@ const result = summarize(start, revision, [...history,
 const [squat, pullup] = result.goals;
 assert.equal(result.sessions.fact, 1);
 assert.equal(result.sessions.remaining, 2);
-assert.equal(squat.fact, 16);
+assert.equal(squat.fact, 21);
 assert.equal(squat.total, 21);
-assert.equal(squat.remaining, 4);
-assert.equal(squat.perSession, 2);
-assert.equal(squat.percent, 80);
-assert.equal(squat.delta, -4);
+assert.equal(squat.remaining, 0);
+assert.equal(squat.perSession, 0);
+assert.equal(squat.percent, 105);
+assert.equal(squat.delta, 1);
 assert.equal(pullup.fact, 6);
 assert.equal(pullup.percent, 150);
 assert.equal(result.workingVolume, 1140);
@@ -88,7 +89,7 @@ const timerRevision = { plannedSessions: 1, goals: [
 ] };
 const timerGoals = summarize(start, timerRevision, [timer], frozen).goals;
 assert.equal(timerGoals[0].fact, 1200);
-assert.equal(timerGoals[1].fact, 100);
+assert.equal(timerGoals[1].fact, 0);
 assert.equal(timerGoals[1].perSession, null);
 
 const legacy = workout('2026-11-11', 'legacy', section('strength', row('squat', [record('legacy-squat', 115, 3)])),
@@ -118,9 +119,9 @@ const cleanRevision = { plannedSessions: 1, goals: [
   { exerciseId: 'farmer', metric: 'rounds', target: 4 }
 ] };
 const cleanResults = summarize(start, cleanRevision, [], frozen, cleanDraft).goals;
-assert.equal(cleanResults[0].fact, 4);
+assert.equal(cleanResults[0].fact, null);
 assert.equal(cleanResults[0].total, 10);
-assert.equal(cleanResults[1].fact, 2);
+assert.equal(cleanResults[1].fact, 3);
 assert.equal(cleanResults[2].fact, 80500);
 assert.equal(cleanResults[3].fact, 3);
 const timerDraft = { ...timer,
@@ -130,7 +131,7 @@ const timerDraft = { ...timer,
 };
 const openTimerGoals = summarize(start, timerRevision, [], frozen, timerDraft).goals;
 assert.equal(openTimerGoals[0].fact, 1500);
-assert.equal(openTimerGoals[1].fact, 110);
+assert.equal(openTimerGoals[1].fact, 0);
 
 const separateResult = { ...timer, sections: [section('anaerobic', row('burpee',
   [{ id: 'outside-interval', durationSec: 60 }]))] };
@@ -142,6 +143,90 @@ const circuit = { ...workout(start, 'circuit', section('lower', {
 const circuitResult = summarize(start, { plannedSessions: 1, goals: [
   { exerciseId: 'squat', metric: 'rounds', target: 3 }
 ] }, [circuit], frozen).goals[0];
-assert.equal(circuitResult.fact, 1);
+assert.equal(circuitResult.fact, 2);
 assert.equal(circuitResult.total, 2);
 console.log('Weekly planning calculations passed.');
+
+const typed = (block, exerciseId, target, intensity, mode) => ({
+  block, exerciseId, target, metric: Hybrid.storageModel.goalMetrics[block],
+  ...(intensity ? { intensity } : {}), ...(mode ? { mode } : {})
+});
+const bench = typed('upper','bench',30,{weightKg:80,basis:'total'});
+const benchWorkout = (id, sets, date = start) => workout(date,id,section('upper',row('bench',sets)));
+const resultFor = (goal, facts) => summarize(start,{plannedSessions:0,goals:[goal]},facts,frozen).goals[0];
+function close(actual, expected) { assert(Math.abs(actual-expected)<1e-10, actual+' != '+expected); }
+for (const [weight,reps,volume,onTarget] of [[40,30,100,0],[75,30,100,0],[80,30,100,100],[90,15,50,50],[80,40,400/3,400/3]]) {
+  const actual = resultFor(bench,[benchWorkout('lift',[record('r',weight,reps)])]);
+  close(actual.percent,volume);
+  close(actual.onTarget.percent,onTarget);
+}
+const mixed = resultFor(bench,[benchWorkout('one',[record('a',75,5),record('b',80,15)]),
+  benchWorkout('two',[record('c',82.5,10)])]);
+assert.equal(mixed.fact,30);
+assert.equal(mixed.onTarget.fact,25);
+close(mixed.onTarget.percent,250/3);
+assert.deepEqual({...mixed.intensityVolumes},{below:5,exact:15,above:10,unknown:0});
+close(mixed.distribution.exact,50);
+assert.equal(resultFor(typed('upper','bench',30),[]).onTarget,undefined);
+assert.equal(resultFor(bench,[]).distribution,null);
+const incomplete = resultFor(bench,[benchWorkout('mixed',[record('known',80,15),record('unknown',undefined,5),record('missing',80,undefined)])]);
+assert.equal(incomplete.fact,20);
+assert.equal(incomplete.incomplete,true);
+assert.equal(incomplete.intensityVolumes.unknown,5);
+assert.equal(incomplete.onTarget.fact,15);
+assert.equal(resultFor(bench,[benchWorkout('empty',[record('missing',80,undefined)])]).fact,null);
+assert.equal(resultFor(bench,[benchWorkout('zero',[record('zero',80,0)])]).fact,0);
+assert.equal(resultFor(bench,[benchWorkout('precision',[record('near',79.99999999999999,15)])]).intensityVolumes.below,15);
+const lift = typed('skill','barbell-snatch',2,{weightKg:80,basis:'total'});
+const muscle = typed('skill',Hybrid.muscleUpId,2,{weightKg:0,basis:'added'});
+const power = workout(start,'power',section('skill',row('barbell-snatch',[record('lift',90,1),record('miss',90,0)]),
+  row(Hybrid.muscleUpId,[{id:'muscle',bodyweightMode:'self',reps:3}])));
+assert.equal(resultFor(lift,[power]).failedAttempts,1);
+assert.equal(resultFor(lift,[power]).fact,1);
+assert.equal(resultFor(muscle,[power]).onTarget.fact,3);
+const carry = typed('capacity','farmer',100,{weightKg:24,basis:'implement'});
+assert.equal(resultFor(carry,[workout(start,'carry',section('capacity',
+  row('farmer',[{id:'carry',weightKg:24,distanceM:20,sets:3}],recording.defaults.farmer)))]).onTarget.fact,60);
+const intervalGoal = typed('anaerobic','burpee',30000,{workMs:10000,restMs:5000});
+const intervalSession = {...workout(start,'interval'),intervalRuns:[{
+  id:'run',phases:[{id:'0',kind:'work',exerciseId:'burpee',durationMs:10000},{id:'1',kind:'rest',durationMs:5000},
+    {id:'2',kind:'work',exerciseId:'burpee',durationMs:12000}],
+  results:[{phaseId:'0',durationMs:7000,status:'interrupted'},{phaseId:'2',durationMs:12000,status:'completed'}]
+}]};
+const intervalResult = resultFor(intervalGoal,[intervalSession]);
+assert.equal(intervalResult.fact,19000);
+assert.equal(intervalResult.onTarget.fact,7000);
+assert.equal(intervalResult.intensityVolumes.different,12000);
+const linkedSession = {...intervalSession,sections:[section('anaerobic',row('burpee',[{
+  id:Hybrid.historyFacts.intervalMeasurementId('run','0','linked'),durationSec:7,reps:5,weightKg:12
+}]))]};
+assert.equal(resultFor(intervalGoal,[linkedSession]).fact,19000);
+assert.equal(resultFor(typed('anaerobic','burpee',30000,{workMs:10000,restMs:5000,weightKg:12}),[linkedSession]).onTarget.fact,7000);
+const treadmill = typed('endurance','run',500,{speedKmh:12.5},'treadmill');
+const runningWeek = {...workout(start,'run',section('endurance',row('run',[{id:'manual',durationSec:120,distanceM:500}]))),
+  runningRuns:[{segments:[{durationMs:36000,speedKmh:10}],corrections:{activeMs:72000,distanceM:250}}]};
+assert.equal(resultFor(treadmill,[runningWeek]).onTarget.fact,250);
+assert.equal(resultFor(typed('endurance','run',500,undefined,'journal:'),[runningWeek]).fact,500);
+for (const goal of [lift, muscle, typed('lower','squat',12), bench, carry, intervalGoal, treadmill]) {
+  Hybrid.storageModel.validateGoal(goal);
+}
+for (const invalid of [{...bench,target:0},{...bench,metric:'sets'},{...bench,intensity:{speedKmh:80}},
+  {...carry,intensity:{weightKg:24,basis:'total'}},{...treadmill,mode:undefined},{...intervalGoal,intensity:{workMs:10}}]) {
+  assert.throws(()=>Hybrid.storageModel.validateGoal(invalid));
+}
+const approved = goals => ({status:'approved',plannedSessions:0,goals});
+const revisions = {revisions:[approved([bench,carry]),approved([{...bench,target:40},lift])]};
+const before = JSON.stringify(revisions);
+const corrected = benchWorkout('one',[record('corrected',80,12)]);
+const compared = Hybrid.weeklyPlan.compare(start,revisions,[corrected],frozen);
+assert.equal(compared.original.goals[0].fact,12);
+assert.equal(compared.current.goals[0].fact,12);
+assert.equal(compared.original.goals[1].exerciseId,'farmer');
+assert.equal(compared.current.goals[1].exerciseId,'barbell-snatch');
+assert.equal(JSON.stringify(revisions),before);
+const year = summarize('2026-12-28',approved([bench]),[
+  benchWorkout('inside',[record('inside',80,5)],'2027-01-03'),
+  benchWorkout('outside',[record('outside',80,5)],'2027-01-04')
+],[]).goals[0];
+assert.equal(year.fact,5);
+console.log('PASS: typed A–F goals, execution and intensity percentages, protocol and mode, revisions, and year boundary.');

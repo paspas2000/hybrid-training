@@ -78,7 +78,7 @@
         if (old !== 0) throw new Error('База возникла в другой вкладке. Открой приложение снова.');
         createStores(db);
       });
-      const supported = protocol === 5 ? [2, 3, 4, 5] : protocol === 4 ? [2, 3, 4] : [2, 3];
+      const supported = protocol === 6 ? [2, 3, 4, 5, 6] : protocol === 5 ? [2, 3, 4, 5] : protocol === 4 ? [2, 3, 4] : [2, 3];
       if (!opened || !supported.includes(opened.version) || recovery && opened.version < 3) {
         opened?.close();
         throw new Error('Эта версия хранилища не поддерживается. Для базы v1 сначала открой совместимую версию v2.');
@@ -141,13 +141,16 @@
       return opened.version;
     });
   }
-  function enableProtocol(protocol, { requireEmpty = false } = {}) {
+  function enableProtocol(protocol, { requireEmpty = false } = {}, commitUpgrade) {
     if (recoveryMode) return deniedInRecovery();
     return withOpen(async () => {
       await writes;
-      if (![4, 5].includes(protocol)) throw protocolError(protocol);
-      if (connection?.version >= protocol) return;
-      if (![3, 4].includes(connection?.version) || !validRevision(revision)) throw protocolError(protocol);
+      if (![4, 5, 6].includes(protocol)) throw protocolError(protocol);
+      if (connection?.version >= protocol) {
+        if (commitUpgrade) throw protocolUpgradeConflict();
+        return;
+      }
+      if (![3, 4, 5].includes(connection?.version) || !validRevision(revision)) throw protocolError(protocol);
       const previous = connection;
       const previousVersion = previous.version;
       const expected = revision;
@@ -168,8 +171,10 @@
         request.onsuccess = () => {
           try {
             const actual = request.result === undefined ? 0 : request.result;
+            const state = snapshot?.result();
             if (actual !== expected || expected === Number.MAX_SAFE_INTEGER ||
-                snapshot && restoreOccupied(snapshot.result())) throw protocolUpgradeConflict();
+                state && restoreOccupied(state)) throw protocolUpgradeConflict();
+            if (commitUpgrade) commitUpgrade(tx, state);
             settings.put(expected + 1, revisionKey);
             upgraded = true;
           } catch (error) { abort(error); }
@@ -275,22 +280,25 @@
     if (recoveryMode) return deniedInRecovery();
     if (!(connection?.version >= 3)) return Promise.reject(new Error('Для восстановления JSON v9 нужна база v3 или новее.'));
     const data = Hybrid.fullBackup.validate(snapshot);
-    return protocolWrite(Hybrid.fullBackup.requiredProtocol(data), () => write(stores, tx => {
+    const protocol = Hybrid.fullBackup.requiredProtocol(data);
+    const apply = (tx, state) => {
+      if (restoreOccupied(state)) throw restoreOccupiedError();
+      const history = tx.objectStore('history'), settings = tx.objectStore('settings');
+      for (const workout of data.history) history.add(workout);
+      for (const key of settingsKeys()) {
+        if (Object.hasOwn(data.settings, key)) settings.put(data.settings[key], key);
+        else if (Object.hasOwn(state, key)) settings.delete(key);
+      }
+      for (const copy of data.conflicts) settings.add(copy.value, conflictPrefix + copy.id);
+    };
+    if (protocol > connection.version) return enableProtocol(protocol, { requireEmpty: true }, apply);
+    return write(stores, tx => {
       const current = snapshotRequests(tx);
       current.done.onsuccess = () => {
-        try {
-          const state = current.result();
-          if (restoreOccupied(state)) throw restoreOccupiedError();
-          const history = tx.objectStore('history'), settings = tx.objectStore('settings');
-          for (const workout of data.history) history.add(workout);
-          for (const key of settingsKeys()) {
-            if (Object.hasOwn(data.settings, key)) settings.put(data.settings[key], key);
-            else if (Object.hasOwn(state, key)) settings.delete(key);
-          }
-          for (const copy of data.conflicts) settings.add(copy.value, conflictPrefix + copy.id);
-        } catch (error) { tx.operationError = error; tx.abort(); }
+        try { apply(tx, current.result()); }
+        catch (error) { tx.operationError = error; tx.abort(); }
       };
-    }));
+    });
   }
   function finish(workout) {
     return protocolWrite(Hybrid.fullBackup.workoutProtocol(workout), () => write(['history', 'settings'], tx => {
@@ -387,10 +395,13 @@
     }),
     weekly: change => {
       const data = Hybrid.weeklyStorage.settings(change);
-      return protocolWrite(3, () => write(['settings'], tx => {
+      const protocol = Hybrid.fullBackup.planProtocol(data);
+      const save = tx => {
         const settings = tx.objectStore('settings');
         for (const [key, entry] of Object.entries(data)) settings.put(entry, key);
-      }));
+      };
+      if (protocol && connection?.version < protocol) return enableProtocol(protocol, undefined, save);
+      return protocolWrite(Math.max(3, protocol), () => write(['settings'], save));
     },
     draft: value => protocolWrite(Hybrid.fullBackup.workoutProtocol(value), () =>
       write(['settings'], tx => tx.objectStore('settings').put(value, 'draft'))),
@@ -401,7 +412,7 @@
         checkedRequest(tx, history.get(workout.id), existing => {
           if (existing?.runningVersion === 1 || workout.runningVersion === 1) {
             if (!existing) throw Error('Завершённая пробежка отсутствует в истории.');
-            Hybrid.backup.checkRunningHistory(Hybrid.model.validate(existing, true), Hybrid.model.validate(workout, true));
+            Hybrid.backup.checkRunningHistory(Hybrid.model.validateStored(existing, true), Hybrid.model.validate(workout, true));
           }
           history.put(workout);
           tx.objectStore('settings').delete('editing');
@@ -421,7 +432,7 @@
         for (const correction of corrections) {
           checkedRequest(tx, workouts.get(correction.before.id), existing => {
             if (correction.before.id !== correction.after.id || !existing ||
-                JSON.stringify(Hybrid.model.validate(existing, true)) !== JSON.stringify(correction.before)) {
+                JSON.stringify(Hybrid.model.validateStored(existing, true)) !== JSON.stringify(correction.before)) {
               throw Error('Тренировка изменилась после проверки файла. Исправления не применены.');
             }
             workouts.put(correction.after);

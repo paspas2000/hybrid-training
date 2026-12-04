@@ -72,3 +72,14 @@ assert.throws(() => context.cases.legacyPlan({ legacySnapshot: 99 }), /Неко�
 assert.throws(context.cases.oldJSON, /версии 9/);
 for (const run of context.cases.bad) assert.throws(run);
 console.log('PASS: model versions, storage contract, full snapshot round-trip and malformed input rejection.');
+
+const conflictingFull = vm.runInContext(
+  "(()=>{const workout={...model.empty(),id:'old-attempt',completedAt:at};" +
+  "workout.sections[0].exercises.push({id:'lift',exerciseId:'barbell-snatch',name:'Snatch',records:[" +
+  "{id:'attempt',weightKg:80,reps:0,attempts:{successful:1,failed:0}}]});" +
+  "const snapshot=fullBackup.build({revision:1,history:[workout],conflicts:[]},at);" +
+  "return fullBackup.serialize(snapshot);})()", context);
+assert.equal(JSON.parse(conflictingFull).history[0].sections[0].exercises[0].records[0].attempts.successful,1);
+context.conflictingFullText=conflictingFull;
+assert.throws(()=>vm.runInContext('fullBackup.parse(conflictingFullText)',context),/Противоречивый исход/);
+console.log('PASS: existing conflicting attempts can be backed up without making them valid new imports.');

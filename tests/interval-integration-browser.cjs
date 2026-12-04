@@ -1,4 +1,5 @@
 'use strict';
+const { waitForAsync } = require('./storage-wait.cjs');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
@@ -45,7 +46,7 @@ async function main() {
     await ctx.addInitScript(() => {
       globalThis.timerClock = { mono: 0, wall: Date.parse('2026-12-03T10:00:00Z') };
       Date.now = () => timerClock.wall;
-      Object.defineProperty(performance, 'now', { value: () => timerClock.mono });
+      Object.defineProperty(performance, 'now', { configurable: true, value: () => timerClock.mono });
       Object.defineProperty(document, 'hidden', { value: false, configurable: true });
     });
     ctx.on('page', page => {
@@ -102,7 +103,11 @@ async function main() {
     await advance(page, 1000);
     assert.equal((await read(page)).revision, started.revision);
     await advance(page, 4000);
-    await page.waitForFunction(async () => (await Hybrid.db.read()).draft.intervalRuns[0].phaseId === '1');
+    await waitForAsync(page, async () => (await Hybrid.db.read()).draft?.intervalRuns?.[0]?.phaseId === '1');
+    const savedInterval = await page.evaluate(async () => (await Hybrid.db.read()).draft.intervalRuns[0]);
+    assert.equal(savedInterval.phaseId, '1');
+    assert.equal(savedInterval.status, 'running');
+    assert.deepEqual(savedInterval.results[0], { phaseId: '0', status: 'completed', durationMs: 5000 });
     assert.equal(await peer.evaluate(async () => {
       try { await Hybrid.db.draft(Hybrid.model.empty()); }
       catch (error) { return error.code; }

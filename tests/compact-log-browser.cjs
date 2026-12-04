@@ -1,3 +1,4 @@
+const { waitForAsync } = require('./storage-wait.cjs');
 const {openRecord,beginEntry}=require('./log-ui.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -81,7 +82,7 @@ const extras = [
    await select.selectOption('fixture-'+exercise);
   }
   async function stored(id,expected,length=1){
-   const snapshot=await page.waitForFunction(async({id,expected,length})=>{
+   const snapshot=await waitForAsync(page, async({id,expected,length})=>{
     const draft=(await Hybrid.db.read()).draft;
     const records=draft?.sections.flatMap(section=>section.exercises).find(exercise=>exercise.exerciseId===id)?.records;
     if(records?.length!==length||!records.every(Hybrid.model.isActual))return false;

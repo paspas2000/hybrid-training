@@ -83,6 +83,10 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    await control.click();await exercise.selectOption(exerciseId);await metric.selectOption(key);
    assert.equal(await control.getAttribute('aria-pressed'),'true');
    assert((await page.locator('#lab-block-name').innerText()).length>1);
+   if(letter==='E'||letter==='F') {
+    const all=page.locator('#stats-all-series');
+    if(await all.isVisible())await all.check();
+   }
    assert(await points.count()>0);assert.match(await graph.locator('.chart-readout').innerText(),value);
    assert.equal(await graph.locator('.chart-point[aria-pressed=true]').count(),1);
    await screenshot(letter);
@@ -93,16 +97,19 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    }
    if(letter==='B'){await metric.selectOption('volume');assert.match(await graph.locator('.chart-readout').innerText(),/900/)}
    if(letter==='D'){
-    const protocols=page.locator('#stats-protocol option');assert.equal(await protocols.count(),2);
-    const labels=await protocols.allTextContents();assert.notEqual(labels[0],labels[1]);
+    const protocols=page.locator('#stats-protocol option');assert.equal(await protocols.count(),4);
+    const labels=await protocols.allTextContents();assert.equal(new Set(labels).size,4);
     await page.locator('#stats-protocol').selectOption({index:1});assert.equal(await points.count(),1);
+    await metric.selectOption('distance');
+    assert.equal(await protocols.count(),2);
    }
    if(letter==='F'){
-    await period('week');assert.equal(await points.count(),2);
+    assert.equal(await graph.locator('polyline').count(),0);
+    await period('week');assert.equal(await points.count(),1);
     await period('quarter');assert.equal(await points.count(),3);
     await metric.selectOption('activeMs');assert.equal(await points.count(),4);
     await period('year');assert.equal(await points.count(),4);
-    await period('month');assert.equal(await points.count(),3);
+    await period('rolling28');assert.equal(await points.count(),3);
    }
   }
   for(const width of [320,390,768,1280]){
@@ -136,7 +143,7 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    assert.equal(await exercise.inputValue(),'run');
    assert.equal(await metric.inputValue(),'activeMs');
    assert.equal(await page.locator('[data-lab-block=endurance]').getAttribute('aria-pressed'),'true');
-   assert.equal(await page.locator('[data-lab-period=month]').getAttribute('aria-pressed'),'true');
+   assert.equal(await page.locator('[data-lab-period=rolling28]').getAttribute('aria-pressed'),'true');
   }
   const redraws=await graph.evaluate(root=>{
    const observer=new MutationObserver(()=>{});

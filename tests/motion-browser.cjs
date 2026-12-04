@@ -1,3 +1,4 @@
+const { waitForAsync } = require('./storage-wait.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const http=require('node:http');
@@ -134,7 +135,7 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    const rowDuration=await duration('#group-list .record-confirmed');
    if(motion==='reduce')assert(rowDuration<=1);
    else assert(rowDuration>=80&&rowDuration<=150);
-   await page.waitForFunction(async()=>{
+   await waitForAsync(page, async()=>{
     const draft=(await Hybrid.db.read()).draft;
     return draft?.sections.find(block=>block.id==='lower').exercises[0].records.length===4;
    });

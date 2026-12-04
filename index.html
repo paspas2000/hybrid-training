@@ -52,7 +52,7 @@
     <div id="update-banner" class="notice" hidden>Доступна новая версия. Черновик сохранён автоматически. <button id="update-app" class="text-button">Обновить</button></div>
     <section id="today-view" class="view" aria-labelledby="today-title">
       <div class="session-heading"><h1 id="today-title">Тренировка</h1></div>
-      <div class="session-bar"><label class="date-label">Дата <input id="workout-date" type="date" required aria-label="Дата тренировки"></label><span id="save-state" role="status">Загрузка…</span></div>
+      <div class="session-bar"><label class="date-label">Дата <input id="workout-date" disabled type="date" required aria-label="Дата тренировки"></label><span id="save-state" role="status">Загрузка…</span></div>
       <p id="workout-clock" role="timer" aria-label="Время тренировки" hidden></p>
       <form id="timer-recovery" class="notice" hidden>
         <p>Отсчёт прерван. Укажи длительность неподтверждённого интервала или исключи его.</p>
@@ -104,6 +104,7 @@
               </div>
               <p id="interval-time" role="timer" aria-label="До конца фазы"></p>
               <h3 id="interval-exercise"></h3>
+              <p id="interval-burpee-standard" hidden>Отжимание в нижней фазе, прыжок вверх, руки над головой.</p>
               <p id="interval-next"></p>
               <div class="interval-progress">
                 <label for="interval-progress" id="interval-progress-label"></label>
@@ -232,7 +233,7 @@
         <p id="record-feedback" class="visually-hidden" role="status"></p>
       </div>
       <div class="finish-card"><strong id="exercise-total">0 упражнений</strong><button id="finish" class="primary" disabled>Завершить</button></div>
-      <details class="session-note"><summary>Заметка</summary><textarea id="workout-note" aria-label="Заметка о тренировке" rows="2" maxlength="2000"></textarea></details>
+      <details class="session-note"><summary>Заметка</summary><textarea id="workout-note" disabled aria-label="Заметка о тренировке" rows="2" maxlength="2000"></textarea></details>
       <div class="session-tools"><button id="save-template" class="text-button" disabled>Сохранить шаблон</button><button id="clear-draft" class="text-button quiet" disabled>Очистить черновик</button></div>
     </section>
     <section id="history-view" class="view" aria-labelledby="history-title" hidden>
@@ -274,12 +275,12 @@
       <details class="stats-section" id="stats-workout-panel"><summary>Время по блокам</summary><div class="stats-body"><label>Тренировка<select id="stats-workout"></select></label><label id="workout-period-label">Период<select id="workout-period"><option value="week">Неделя</option><option value="month">Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all" selected>Всё время</option></select></label><div id="workout-stats"></div></div></details>
         </div></details>
       <details class="stats-section" id="stats-exercises-panel">
-        <summary>Прогресс упражнений</summary>
+        <summary>Результаты упражнений</summary>
         <div class="stats-body performance-lab">
           <div class="lab-controls">
             <div class="lab-periods" role="group" aria-label="Период">
               <button type="button" data-lab-period="week" aria-pressed="false">Неделя</button>
-              <button type="button" data-lab-period="month" aria-pressed="true">Месяц</button>
+              <button type="button" data-lab-period="rolling28" aria-pressed="true">28 дней</button>
               <button type="button" data-lab-period="quarter" aria-pressed="false">Квартал</button>
               <button type="button" data-lab-period="year" aria-pressed="false">Год</button>
             </div>
@@ -290,6 +291,8 @@
               <select id="stats-exercise" aria-label="Упражнение"></select>
             </div>
           </div>
+          <label class="analytics-protocol">Тренировка<select id="progress-workout"><option value="">Все тренировки периода</option></select></label>
+          <details id="progress-block-overview"><summary>Результаты упражнений блока</summary><div id="progress-block-results"></div></details>
           <p id="exercise-context" class="chart-caption" hidden></p>
           <div class="lab-chart-header">
             <div id="exercise-key" class="exercise-key" hidden></div>
@@ -298,14 +301,15 @@
               <select id="stats-metric" aria-label="Показатель графика"></select>
             </div>
           </div>
-          <label class="analytics-protocol">Протокол<select id="stats-protocol" aria-label="Сопоставимый протокол"></select></label>
+          <label class="analytics-protocol">Условия сравнения<select id="stats-protocol" aria-label="Сопоставимый протокол"></select></label>
+          <label id="stats-all-series-label" hidden><input type="checkbox" id="stats-all-series"> Показать все серии</label>
           <div id="stats-graph"></div>
           <p id="exercise-unit" class="chart-caption"></p>
           <div id="exercise-metrics" class="exercise-metrics" aria-label="Другие показатели"></div>
           <details class="chart-settings"><summary>Настройки графика</summary>
-            <select id="exercise-period" aria-label="Другой период" hidden><option value="">Другой период</option><option value="half">6 месяцев</option><option value="all">Всё время</option></select>
+            <select id="exercise-period" aria-label="Другой период" hidden><option value="">Другой период</option><option value="month">Календарный месяц</option><option value="half">6 месяцев</option><option value="all">Всё время</option></select>
             <label>Поиск<input id="stats-search" type="search" placeholder="Название упражнения"></label>
-            <div class="chart-controls"><label>График<select id="chart-type"><option value="line">Линия</option><option value="bar">Столбцы</option></select></label><label>Вариант<select id="stats-variant"></select></label><label>Как указан вес<select id="stats-basis"></select></label><label id="stats-weight-label" hidden>Вес<select id="stats-weight"></select></label></div>
+            <div class="chart-controls"><label>График<select id="chart-type"><option value="line">Линия</option><option value="bar">Столбцы</option></select></label></div>
           </details>
           <div id="exercise-comparison" class="chart-caption"></div>
         </div>

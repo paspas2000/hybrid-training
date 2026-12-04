@@ -6,6 +6,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const { chromium } = require('playwright');
+const { waitForAsync, waitForStored } = require('./storage-wait.cjs');
 
 const DB = 'hybrid-training:/';
 const baseline = '292f536';
@@ -122,7 +123,7 @@ async function migrationConcurrency(browser, url) {
     await open(b, url);
     await b.locator('.session-note > summary').click();
     await b.locator('#workout-note').fill('Конкурентная заметка B');
-    await b.waitForFunction(async () => (await Hybrid.db.read()).draft?.note === 'Конкурентная заметка B');
+    await waitForStored(b, ['draft', 'note'], 'Конкурентная заметка B');
     await a.locator('[data-view=data]').click();
     const text = await download(a, '#prepare-storage-upgrade');
     assert.equal(JSON.parse(text).settings.draft.note, 'Конкурентная заметка B');
@@ -131,7 +132,7 @@ async function migrationConcurrency(browser, url) {
     await a.getByText('Хранилище обновлено.', { exact: true }).waitFor();
     await a.locator('[data-view=today]').click();
     await a.locator('#workout-date').fill('2026-11-29');
-    await a.waitForFunction(async () => (await Hybrid.db.read()).draft?.date === '2026-11-29');
+    await waitForStored(a, ['draft', 'date'], '2026-11-29');
     assert.equal((await snapshot(a)).draft.note, 'Конкурентная заметка B');
     console.log('PASS: migration adopts snapshot state with revision and preserves the other tab note on subsequent date edit.');
   } finally { await context.close(); }
@@ -259,7 +260,7 @@ async function adoptionFailure(browser,url,operation,fault){
       await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);
       assert.equal(await page.locator('#workout-note').inputValue(),note);
       await date.fill('2026-10-20');
-      await page.waitForFunction(async()=>(await Hybrid.db.read()).draft.date==='2026-10-20');
+      await waitForStored(page, ['draft','date'], '2026-10-20');
       const latest=await snapshot(observer);
       assert.equal(latest.revision,committed.revision+1);
       assert.deepEqual(latest.draft,{...committed.draft,date:'2026-10-20'});
@@ -287,7 +288,7 @@ async function undoDuringBackup(browser,url,failSave=false){
     await page.locator('.block-tile[data-section=lower]').click();
     await page.locator('.log-edit').first().click();
     await page.locator('#record-delete').click();
-    await page.waitForFunction(async()=>(await Hybrid.db.read()).draft.sections
+    await waitForAsync(page, async()=>(await Hybrid.db.read()).draft.sections
       .find(s=>s.id==='lower').exercises[0].records.length===0);
     const deleted=await snapshot(page);
     const undo=page.locator('#toast .undo-button');
@@ -357,7 +358,7 @@ async function overlappingUndo(browser,url,failSave){
       await page.locator('#record-delete').click();
     };
     await remove(0);
-    await page.waitForFunction(async()=>(await Hybrid.db.read()).draft.sections
+    await waitForAsync(page, async()=>(await Hybrid.db.read()).draft.sections
       .find(s=>s.id==='lower').exercises[0].records.length===1);
     const before=await snapshot(page);
     await page.evaluate(fail=>{
@@ -389,7 +390,7 @@ async function overlappingUndo(browser,url,failSave){
       await page.locator('#storage-error').getByText(/Synthetic delayed undo failure/).waitFor();
       assert.equal(await page.getByText('Запись восстановлена.',{exact:true}).count(),0);
       assert.deepEqual((await snapshot(page)).draft,before.draft);
-      await page.waitForFunction(async()=>(await Hybrid.db.readConflicts())
+      await waitForAsync(page, async()=>(await Hybrid.db.readConflicts())
         .some(copy=>copy.value.draft.sections.find(s=>s.id==='lower')
           .exercises[0].records.map(r=>r.id).join(',')==='A'));
       assert(await page.locator('#workout-date').isDisabled());
@@ -401,7 +402,7 @@ async function overlappingUndo(browser,url,failSave){
       await page.waitForFunction(()=>!!window.finishDeleteB);
       assert.equal(await page.locator('#toast .undo-button').count(),0,'B has no undo before its write');
       await page.evaluate(()=>finishDeleteB());
-      await page.waitForFunction(async()=>(await Hybrid.db.read()).draft.sections
+      await waitForAsync(page, async()=>(await Hybrid.db.read()).draft.sections
         .find(s=>s.id==='lower').exercises[0].records.map(r=>r.id).join(',')==='A');
       await page.waitForFunction(()=>{
         const undo=document.querySelector('#toast .undo-button');

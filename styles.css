@@ -1219,3 +1219,16 @@ body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:v
 .analytics-activity{margin-top:16px}.analytics-activity>summary{cursor:pointer}.analytics-protocol{display:grid;gap:5px;margin:12px 0;font-size:13px;color:var(--muted)}
 
 .analytics-week-nav button{background:var(--titanium-raised);border:1px solid var(--glass-line);color:var(--ink)}
+
+.weekly-goal-input{grid-template-columns:minmax(0,1fr) 44px}
+.weekly-goal-input>label:first-child{grid-column:auto}
+.weekly-goal-fields{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:8px}
+.weekly-bands{display:flex;flex-wrap:wrap;gap:4px 16px;padding:0;list-style:none;font-size:.85rem}
+.weekly-comparison{margin-top:16px}
+.weekly-editions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+
+#progress-block-overview{margin:12px 0}
+.progress-overview-exercise{padding:7px 0;border-bottom:1px solid var(--glass-line)}
+#stats-all-series-label{font-size:.875rem}
+#stats-all-series-label input{width:auto}
+#stats-protocol{min-width:0;width:100%}

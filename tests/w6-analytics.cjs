@@ -1,15 +1,15 @@
 'use strict';
 const assert=require('node:assert/strict'), fs=require('node:fs'),vm=require('node:vm');
 const c=vm.createContext({window:{}});
-for(const f of ['data','timing','storage-model','model','history-facts','simple-stats','weekly-plan','weekly-storage','analytics']){vm.runInContext(fs.readFileSync(f+'.js','utf8'),c);if(f==='data')c.Hybrid=c.window.Hybrid;}
+for(const f of ['data','timing','running-engine','storage-model','model','history-facts','simple-stats','weekly-plan','weekly-storage','analytics']){vm.runInContext(fs.readFileSync(f+'.js','utf8'),c);if(f==='data')c.Hybrid=c.window.Hybrid;}
 const h=c.Hybrid, {week,progress}=h.analytics;
 const ex=(id,records,extra={})=>({exerciseId:id,name:id,records,...extra}), sec=(id,...exercises)=>({id,exercises});
 const w=(date,...sections)=>({id:date,date,sections});
 const history=[w('2026-11-23',sec('lower',ex('squat',[{weightKg:70,reps:5},{weightKg:90,reps:5}])),sec('upper',ex('pullup',[{bodyweightMode:'self',reps:5}]))),w('2026-11-24',sec('skill',ex('barbell-snatch',[{weightKg:70,reps:1},{weightKg:90,reps:0}])) )];
 const plans=[{weekStart:'2026-11-23',revisions:[{status:'approved',plannedSessions:4,goals:[{exerciseId:'squat',metric:'reps',target:10}]}]}];
-let a=week('2026-11-23',history,plans,[]);assert.equal(a.sessions.fact,2);assert.equal(a.sessions.target,4);assert.equal(a.goals[0].fact,null);assert.equal(a.totalSeconds,null);assert.equal(a.days[0].count,1);
+let a=week('2026-11-23',history,plans,[]);assert.equal(a.sessions.fact,2);assert.equal(a.sessions.target,4);assert.equal(a.goals[0].fact,10);assert.equal(a.totalSeconds,null);assert.equal(a.days[0].count,1);
 const refs=[{weekStart:'2026-11-23',exerciseId:'squat',algorithmVersion:1,windowDays:21,sourceKind:'recent',sourceDate:'2026-11-20',referenceWeightKg:100,thresholdRatio:.8,thresholdWeightKg:80}];
-a=week('2026-11-23',history,plans,refs);assert.equal(a.goals[0].fact,5);assert.equal(a.goals[0].total,10);
+a=week('2026-11-23',history,plans,refs);assert.equal(a.goals[0].fact,10);assert.equal(a.goals[0].total,10);
 let p=progress(history,{block:'lower',exerciseId:'squat',metric:'workingVolume',period:'week',end:'2026-11-29',references:refs});assert.equal(p.points[0].value,450);
 p=progress(history,{block:'lower',exerciseId:'squat',metric:'workingVolume',period:'week',end:'2026-11-29'});assert.equal(p.points[0].value,null);
 p=progress(history,{block:'upper',exerciseId:'pullup',metric:'volume',period:'week',end:'2026-11-29'});assert.equal(p.points[0].value,null);
@@ -25,10 +25,10 @@ const variants=[w('2026-11-25',sec('lower',ex('squat',[{weightKg:80,reps:5}],{va
 p=progress(variants,{block:'lower',exerciseId:'squat',metric:'weight',period:'week',end:'2026-11-29'});assert.equal(p.protocols.length,2);assert.equal(p.points.length,1);
 const saved=JSON.stringify(history);week('2026-11-23',history,plans,refs);progress(history,{block:'lower',exerciseId:'squat',end:'2026-11-29'});assert.equal(JSON.stringify(history),saved);
 const oneCorrectionPlan=[{weekStart:'2026-11-23',revisions:[{status:'approved',plannedSessions:1,goals:[{exerciseId:'run',metric:'distanceM',target:500}]}]}];
-a=week('2026-11-23',[run],oneCorrectionPlan,refs);assert.equal(a.goals[0].fact,100);assert.equal(a.goals[0].percent,20);
+a=week('2026-11-23',[run],oneCorrectionPlan,refs);assert.equal(a.goals[0].fact,250);assert.equal(a.goals[0].percent,50);
 console.log('PASS: protocol isolation, history immutability and weekly running segments match W5.');
 
-p=progress([interval],{block:'anaerobic',exerciseId:'burpee',metric:'rounds',period:'week',end:'2026-11-29'});assert.equal(p.points.length,0);
+p=progress([interval],{block:'anaerobic',exerciseId:'burpee',metric:'rounds',period:'week',end:'2026-11-29'});assert.equal(p.points[0].value,0);
 interval.intervalRuns[0].results[0]={phaseId:'0',durationMs:30000,status:'completed'};
 p=progress([interval],{block:'anaerobic',exerciseId:'burpee',metric:'rounds',period:'week',end:'2026-11-29'});assert.equal(p.points[0].value,1);
 console.log('PASS: rest attributed to preceding exercise; interrupted work is not a completed round.');
@@ -66,7 +66,7 @@ a=week('2026-11-23',failed,planFor('barbell-snatch','successfulAttempts'),[]);as
 const noAttempts=[w('2026-11-25',sec('lower',ex('squat',[{weightKg:90,reps:5}])))];
 a=week('2026-11-23',noAttempts,planFor('squat','successfulAttempts'),refs);assert.equal(a.goals[0].fact,null);
 const correctionOnly=w('2026-11-25',sec('endurance'));correctionOnly.runningRuns=[{segments:[],corrections:{activeMs:1000,distanceM:5}}];
-a=week('2026-11-23',[correctionOnly],planFor('run','distanceM'),[]);assert.equal(a.goals[0].fact,null);
+a=week('2026-11-23',[correctionOnly],planFor('run','distanceM'),[]);assert.equal(a.goals[0].fact,5);
 const controlWorkout=(date,duration,reps)=>{const x=w(date,sec('anaerobic',ex('burpee',[{id:'m'+date,reps,note:'Контрольный замер · раунд 1'}])));x.intervalRuns=[{phases:[{id:'0',kind:'work',exerciseId:'burpee',round:1,durationMs:duration}],results:[{phaseId:'0',status:'completed',durationMs:duration}]}];return x;};
 const controls=[controlWorkout('2026-11-23',10000,8),controlWorkout('2026-11-25',60000,15)];
 p=progress(controls,{block:'anaerobic',exerciseId:'burpee',metric:'reps',period:'week',end:'2026-11-29'});assert.equal(p.protocols.length,2);assert.equal(p.points.length,1);
@@ -99,7 +99,218 @@ assert.equal(progress(skillLoads,{...skill,exerciseId:'kb-snatch',metric:'succes
 
 const manyRecords=Array.from({length:400},(_,i)=>({id:'record-'+i,weightKg:i+1,reps:1}));
 const largeHistory=Array.from({length:500},(_,i)=>({...w('2026-11-25',sec('lower',ex('squat',manyRecords))),id:'workout-'+i}));
-assert.equal(progress(largeHistory,{block:'lower',exerciseId:'squat',metric:'weight',end:'2026-11-29'}).points[0]?.value,400);
+assert.equal(progress(largeHistory,{block:'lower',exerciseId:'squat',metric:'weight',end:'2026-11-29'}).points.reduce((best,point)=>Math.max(best,point.value),-Infinity),400);
 assert.deepEqual(Array.from(h.analytics.exerciseOptions(largeHistory,'lower'),x=>x.id),['squat']);
 assert.equal(h.model.metrics({exerciseId:'squat',records:largeHistory.flatMap(x=>x.sections[0].exercises[0].records)}).weightKgMax,400);
 console.log('PASS: observed interval comparability, skill profiles and large history.');
+
+const day = '2026-11-25';
+const strengthA = { ...w(day, sec('lower', ex('squat', [{ weightKg: 80, reps: 5, sets: 3 }]))), id: 'strength-a' };
+const strengthB = { ...w(day, sec('lower', ex('squat', [{ weightKg: 80, reps: 4 }]))), id: 'strength-b' };
+const strengthPoints = progress([strengthA,strengthB],{block:'lower',exerciseId:'squat',metric:'reps',end:day}).points;
+assert.deepEqual(Array.from(strengthPoints, point=>[point.workoutId,point.value]),[['strength-a',5],['strength-b',4]]);
+assert.equal(week('2026-11-23',[strengthA,strengthB],planFor('squat','reps')).goals[0].fact,19);
+const farmer = distanceM=>w(day,sec('capacity',ex('farmer',[{weightKg:24,distanceM,sets:3}])));
+assert.equal(week('2026-11-23',[farmer(undefined)],planFor('farmer','distanceM')).goals[0].fact,null);
+assert.equal(week('2026-11-23',[farmer(0)],planFor('farmer','distanceM')).goals[0].fact,0);
+assert.equal(week('2026-11-23',[farmer(20)],planFor('farmer','distanceM')).goals[0].fact,60);
+assert.equal(progress([farmer(20)],{block:'capacity',exerciseId:'farmer',metric:'distance',end:day}).points[0].value,20);
+const runningPair = {...run,runningRuns:[
+  {...run.runningRuns[0],id:'run-a'},
+  {...run.runningRuns[0],id:'run-b',corrections:{activeMs:36000,distanceM:50}}
+]};
+const runSeries=progress([runningPair],{block:'endurance',exerciseId:'run',metric:'speed',end:day,allSeries:true});
+assert.deepEqual(Array.from(runSeries.allSeries.flatMap(series=>series.points),
+  point=>[point.sourceId,point.value]),[['run-a',12.5],['run-b',5]]);
+assert.equal(runSeries.protocols.length,2);
+assert.equal(runSeries.comparable,false);
+assert.equal(week('2026-11-23',[runningPair],planFor('run','distanceM')).goals[0].fact,300);
+const explicit = {...interval, sections:[sec('anaerobic',ex('burpee',[{
+  id:h.historyFacts.intervalMeasurementId('observed','0','manual'),durationSec:20,reps:5
+}]))], intervalRuns:[{...interval.intervalRuns[0],id:'observed',results:[{phaseId:'0',durationMs:20000,status:'interrupted'}]}]};
+assert.equal(week('2026-11-23',[explicit],planFor('burpee','activeMs')).goals[0].fact,20000);
+assert.equal(week('2026-11-23',[explicit],planFor('burpee','reps')).goals[0].fact,5);
+console.log('PASS: shared execution and progress facts, per-workout strength, per-set carry, and per-run corrections.');
+
+const session=(id,date,block,exerciseId,records,extra={})=>({...w(date,sec(block,ex(exerciseId,records,extra))),id});
+const result=(history,block,exerciseId,metric,options={})=>progress(history,{
+  block,exerciseId,metric,end:'2027-01-03',period:'rolling28',allSeries:true,...options
+});
+const lifted = [
+  session('lift-1','2026-12-29','skill','barbell-snatch',[
+    {weightKg:70,weightBasis:'total',attempts:{successful:1,failed:1}},{weightKg:95,weightBasis:'total'}
+  ]),
+  session('lift-2','2027-01-02','skill','barbell-snatch',[
+    {weightKg:70,weightBasis:'total',attempts:{successful:3,failed:1}},
+    {weightKg:75,weightBasis:'total',attempts:{successful:1,failed:0}}
+  ])
+];
+assert.deepEqual(Array.from(result(lifted,'skill','barbell-snatch','weight').points,point=>point.value),[70,75]);
+const attempts=result(lifted,'skill','barbell-snatch','successRate');
+assert.deepEqual(Array.from(attempts.points,point=>[point.value,point.successful,point.failed]),[[50,1,1],[75,3,1]]);
+assert.equal(attempts.observations,6);
+assert.equal(attempts.unknownAttempts.length,1);
+assert.deepEqual(Array.from(result(lifted,'skill','barbell-snatch','failedAttempts').points,point=>point.value),[1,1]);
+const muscle=result([session('muscle','2027-01-02','skill',h.muscleUpId,[
+  {bodyweightMode:'self',reps:5},{bodyweightMode:'weighted',addedWeightKg:10,reps:3}
+])],'skill',h.muscleUpId,'reps');
+assert.equal(muscle.protocols.length,2);
+assert.deepEqual(Array.from(muscle.allSeries.flatMap(series=>series.points),point=>point.value),[5,3]);
+assert(!muscle.metrics.some(metric=>metric.id==='successRate'));
+const strengthData=[
+  session('s1','2026-12-28','upper','bench',[{weightKg:80,weightBasis:'total',reps:5}]),
+  session('s2','2026-12-30','upper','bench',[{weightKg:80,weightBasis:'total',reps:5,sets:3},{weightKg:80,weightBasis:'total',reps:4}]),
+  session('s3','2027-01-02','upper','bench',[{weightKg:85,weightBasis:'total',reps:5},{weightKg:80,weightBasis:'total',reps:6}])
+];
+assert.deepEqual(Array.from(result(strengthData,'upper','bench','reps').points,point=>point.value),[5,5,6]);
+assert.deepEqual(Array.from(result(strengthData,'upper','bench','weight').points,point=>point.value),[80,80,85]);
+assert.equal(result(strengthData,'upper','bench','volume',{period:'workout',workoutId:'s2'}).points[0].value,1520);
+assert.equal(result(strengthData,'upper','bench','repsTotal',{period:'workout',workoutId:'s2'}).points[0].value,19);
+const carries2=[
+  session('c1','2026-12-30','capacity','farmer',[{weightKg:32,distanceM:20}],{recording:h.recording.defaults.farmer}),
+  session('c2','2027-01-02','capacity','farmer',[{weightKg:32,distanceM:20,sets:3}],{recording:h.recording.defaults.farmer}),
+  session('c3','2027-01-02','capacity','farmer',[{weightKg:32,distanceM:25}],
+    {recording:{...h.recording.defaults.farmer,implements:1}})
+];
+assert.deepEqual(Array.from(result(carries2,'capacity','farmer','distance').points,point=>point.value),[20,20]);
+assert.equal(result(carries2,'capacity','farmer','distance').protocols.length,2);
+assert.deepEqual(Array.from(result(carries2,'capacity','farmer','distanceTotal').points,point=>point.value),[20,60]);
+const burpees=(id,reps,workMs=30000,elapsedMs=30000,weightKg,standard=true)=>{
+  const runId=standard?h.historyFacts.intervalRunId(id):id;
+  const journal=reps==null?[]:[{id:h.historyFacts.intervalMeasurementId(runId,'0','journal'),reps,durationSec:elapsedMs/1000}];
+  return {...session(id,'2027-01-02','anaerobic','burpee',journal),intervalRuns:[{
+    id:runId,phases:[{id:'0',kind:'work',exerciseId:'burpee',round:1,durationMs:workMs,...(weightKg===undefined?{}:{weightKg})}],
+    results:[{phaseId:'0',status:elapsedMs===workMs?'completed':'interrupted',durationMs:elapsedMs}]
+  }]};
+};
+const intervalSamples=[burpees('e1',12),burpees('e2',15),burpees('e3',9,30000,27000),
+  burpees('e4',18,40000,40000),burpees('e5',12,30000,30000,10),burpees('e6',null,30000,16000)];
+const rate=result(intervalSamples,'anaerobic','burpee','workRate');
+assert.equal(rate.protocols.length,4);
+assert.deepEqual(Array.from(rate.points,point=>point.value),[24,30]);
+assert.equal(rate.comparable,true);
+assert.equal(result([burpees('old',12,30000,30000,undefined,false)],'anaerobic','burpee','workRate').comparable,false);
+assert.equal(result([intervalSamples[5]],'anaerobic','burpee','workRate').points.length,0);
+assert.equal(result([intervalSamples[5]],'anaerobic','burpee','activeMs').points[0].value,16000);
+assert.equal(result([intervalSamples[5]],'anaerobic','burpee','rounds').points[0].value,0);
+const duplicate=burpees('dedup',10);
+duplicate.sections[0].exercises[0].records.push({id:h.historyFacts.intervalMeasurementId(duplicate.intervalRuns[0].id,'0','duplicate'),reps:10,durationSec:30});
+assert.equal(result([duplicate],'anaerobic','burpee','reps').observations,1);
+assert.equal(result([duplicate],'anaerobic','burpee','activeMs').points[0].value,30000);
+const runners = {...w('2027-01-02',sec('endurance',ex('run',[{distanceM:200,durationSec:72}],{variant:'Непрерывно'}))),id:'r10',
+ runningRuns:[
+   {id:'t1',segments:[{durationMs:36000,speedKmh:10}],corrections:{activeMs:72000,distanceM:200}},
+   {id:'t2',segments:[{durationMs:36000,speedKmh:10}],corrections:{distanceM:200}},
+   {id:'t3',segments:[{durationMs:36000,speedKmh:10}],corrections:{distanceM:0}}
+ ]};
+const speeds=result([runners],'endurance','run','speed');
+assert.equal(speeds.protocols.length,3);
+assert.deepEqual(Array.from(speeds.allSeries.flatMap(series=>series.points).map(point=>point.value)).sort((a,b)=>a-b),[0,10,10,20]);
+const weeklyRun=result([runners],'endurance','run','weeklyDistance',{period:'calendarWeek'});
+assert.equal(weeklyRun.start,'2026-12-28');
+assert.equal(weeklyRun.end,'2027-01-03');
+assert.equal(weeklyRun.allSeries.find(series=>series.label.includes('дорожка')).points[0].value,400);
+const dateScope=result([
+  session('outside-old','2026-12-06','lower','squat',[{weightKg:70,reps:5}]),
+  session('first','2026-12-07','lower','squat',[{weightKg:80,reps:5}]),
+  session('last','2027-01-03','lower','squat',[{weightKg:85,reps:5}]),
+  session('outside-new','2027-01-04','lower','squat',[{weightKg:90,reps:5}])
+ ],'lower','squat','weight');
+assert.equal(dateScope.start,'2026-12-07');
+assert.equal(dateScope.end,'2027-01-03');
+assert.deepEqual(Array.from(dateScope.points,point=>point.workoutId),['first','last']);
+const beforeAnalysis=JSON.stringify(strengthData);
+const amendedStrength=structuredClone(strengthData);
+amendedStrength[2].sections[0].exercises[0].records[0].weightKg=89;
+assert.equal(result(amendedStrength,'upper','bench','weight').points.at(-1).value,89);
+assert.equal(JSON.stringify(strengthData),beforeAnalysis);
+assert.equal(result(strengthData,'upper','bench','weight',{plans:[]}).points.at(-1).value,
+  result(strengthData,'upper','bench','weight',{plans:[{revisions:[{goals:[]}]}]}).points.at(-1).value);
+console.log('PASS: A–F results, exact comparability, interval evidence, calendar boundaries and corrected history.');
+
+const scopedIds = session('scoped','2027-01-02','capacity','farmer',
+  [{ id:'locally-scoped',weightKg:32,distanceM:5 }],{id:'carry-entry-1',recording:h.recording.defaults.farmer});
+scopedIds.sections[0].exercises.push(ex('farmer',[{ id:'locally-scoped',weightKg:32,distanceM:10 }],
+  {id:'carry-entry-2',recording:h.recording.defaults.farmer}));
+assert.deepEqual(Array.from(result([scopedIds],'capacity','farmer','distance').points,point=>point.value),[5,10]);
+console.log('PASS: journal record identifiers remain scoped to their exercise entry.');
+
+const releaseDate = '2026-11-25';
+const releaseStart = '2026-11-23';
+const releaseWorkout = (id, fields = {}) => ({ ...h.model.empty(), id, date: releaseDate,
+  completedAt: releaseDate + 'T10:00:00Z', ...fields });
+const releaseGoal = { block:'endurance', exerciseId:'run', mode:'treadmill', metric:'distanceM', target:250 };
+const releaseRevision = { status:'approved', plannedSessions:1, goals:[releaseGoal] };
+const releasePlan = { weekStart:releaseStart, revisions:[releaseRevision] };
+const correctedWithoutSegments = h.model.validate(releaseWorkout('corrected-without-segments', {
+  schemaVersion:3, sectionTiming:{ endurance:{ elapsedSec:0 } },
+  lifecycle:{sessionId:'corrected-without-segments',state:'finished',timerVersion:1,elapsedMs:0}, runningVersion:1,
+  runningRuns:[{id:'corrected-only',status:'finished',speedKmh:10,segments:[],
+    corrections:{activeMs:72000,distanceM:250}}]
+}),true);
+const correctionInW5 = h.weeklyPlan.summarize(releaseStart,releaseRevision,[correctedWithoutSegments],[]).goals[0];
+const correctionInW6 = week(releaseStart,[correctedWithoutSegments],[releasePlan]);
+assert.equal(correctionInW5.fact,250);
+assert.equal(correctionInW6.goals[0].fact,250);
+assert.equal(correctionInW6.goals[0].percent,100);
+assert.equal(correctionInW6.sessions.fact,1);
+
+const staleAttempt = { id:'old-conflict',weightKg:80,weightBasis:'total',reps:0,attempts:{successful:1,failed:0} };
+const staleHistory = releaseWorkout('stale-attempt');
+staleHistory.sections[0].exercises.push({id:'stale-exercise',...ex('barbell-snatch',[staleAttempt])});
+assert.throws(()=>h.model.validate(staleHistory,true),/Противоречивый исход/);
+const readableStale = h.model.validateStored(staleHistory,true);
+const staleLift = readableStale.sections[0].exercises[0];
+assert.deepEqual({...h.model.attemptOutcome(staleLift,staleLift.records[0])},{successful:0,failed:0});
+assert.equal(progress([readableStale],{block:'skill',exerciseId:'barbell-snatch',metric:'weight',end:releaseDate}).points.length,0);
+assert.equal(progress([readableStale],{block:'skill',exerciseId:'barbell-snatch',metric:'successRate',end:releaseDate}).points.length,0);
+const unknownLift = week(releaseStart,[readableStale],planFor('barbell-snatch','successfulAttempts')).goals[0];
+assert.equal(unknownLift.fact,null);
+const statuses = [
+  [{reps:2,attempts:{successful:2,failed:1}},{successful:2,failed:1}],
+  [{reps:0,attempts:{successful:0,failed:1}},{successful:0,failed:1}],
+  [{reps:1},{successful:1,failed:0}],
+  [{attempts:{successful:0,failed:0}},{successful:0,failed:0}],
+  [{weightKg:70},{successful:0,failed:0}]
+];
+for(const [record,expected] of statuses){
+  assert.deepEqual({...h.model.attemptOutcome(staleLift,record)},expected);
+}
+assert.deepEqual({...h.model.attemptOutcome({exerciseId:h.muscleUpId},{reps:0,attempts:{successful:0,failed:1}})},
+  {successful:0,failed:0});
+
+const modeWorkout = (id,record)=>{
+ const item=releaseWorkout(id);
+ item.sections[0].exercises.push({id:'muscle',...ex(h.muscleUpId,[{id:'one',...record}])});
+ return h.model.validate(item,true);
+};
+const muscleModes = progress([modeWorkout('known-self',{reps:5,bodyweightMode:'self'}),modeWorkout('unknown-mode',{reps:7})],
+ {block:'skill',exerciseId:h.muscleUpId,metric:'reps',end:releaseDate,allSeries:true});
+assert.equal(muscleModes.protocols.length,2);
+assert.deepEqual(Array.from(muscleModes.allSeries,series=>series.points[0].value),[5,7]);
+assert.equal(muscleModes.allSeries[1].comparable,false);
+const unconfirmedMode = modeWorkout('zero-without-mode',{reps:7,addedWeightKg:0});
+const muscleGoal = {block:'skill',exerciseId:h.muscleUpId,metric:'successfulAttempts',target:7,intensity:{basis:'added',weightKg:0}};
+const muscleExecution = h.weeklyPlan.summarize(releaseStart,{plannedSessions:1,goals:[muscleGoal]},[unconfirmedMode],[]).goals[0];
+assert.equal(muscleExecution.fact,7);
+assert.equal(muscleExecution.onTarget.fact,0);
+assert.equal(muscleExecution.intensityVolumes.unknown,7);
+console.log('PASS: corrected-only running, consistent attempt outcomes and isolated unknown muscle-up mode.');
+
+const intervalAtRelease = workMs => h.model.validate(releaseWorkout(workMs ? 'work-measured' : 'prepare-only', {
+  schemaVersion:3,intervalVersion:1,sectionTiming:{anaerobic:{elapsedSec:(5000+workMs)/1000}},
+  lifecycle:{sessionId:workMs?'work-measured':'prepare-only',state:'finished',timerVersion:1,elapsedMs:5000+workMs},
+  intervalRuns:[{id:'burpee-v1-release',status:'finished',phases:[{id:'0',kind:'prepare',durationMs:5000},
+    {id:'1',kind:'work',durationMs:30000,exerciseId:'burpee',exerciseIndex:0,round:1}],
+    results:[{phaseId:'0',status:'completed',durationMs:5000},
+      ...(workMs?[{phaseId:'1',status:'interrupted',durationMs:workMs}]:[])]}]
+}),true);
+const intervalReleaseRevision={status:'approved',plannedSessions:2,goals:[{
+  block:'anaerobic',exerciseId:'burpee',metric:'activeMs',target:30000
+}]};
+const intervalReleaseHistory=[intervalAtRelease(0),intervalAtRelease(3000)];
+const intervalReleaseWeek=week(releaseStart,intervalReleaseHistory,[{weekStart:releaseStart,revisions:[intervalReleaseRevision]}]);
+assert.equal(intervalReleaseWeek.sessions.fact,1);
+assert.equal(intervalReleaseWeek.goals[0].fact,3000);
+assert.equal(h.weeklyPlan.summarize(releaseStart,intervalReleaseRevision,intervalReleaseHistory,[]).goals[0].fact,3000);
+console.log('PASS: interval preparation is excluded from session counts; interrupted measured work is retained.');

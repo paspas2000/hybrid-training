@@ -1,6 +1,7 @@
 'use strict';
 
 const { chromium } = require('playwright');
+const { waitForStored } = require('./storage-wait.cjs');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
@@ -30,7 +31,7 @@ async function setup(context, baseline = false) {
       return;
     }
     if (baseline) {
-      const body = execFileSync('git', ['show', '292f536:' + path.relative(root, file)], { cwd: root });
+      const body = execFileSync('git', ['show', '292f536:' + path.relative(root, file).split(path.sep).join('/')], { cwd: root });
       await route.fulfill({ body, contentType: mime[path.extname(file)] || 'application/octet-stream' });
       return;
     }
@@ -43,8 +44,7 @@ const copies = page => page.evaluate(() => Hybrid.db.readConflicts());
 const nav = (page, view) => page.locator('[data-view=' + view + ']').click();
 const ready = page => page.waitForFunction(() => !document.querySelector('#workout-date').disabled);
 const hiddenError = page => page.locator('#storage-error').waitFor({ state: 'hidden' });
-const waitDraft = (page, note) => page.waitForFunction(async expected =>
-  (await Hybrid.db.read()).draft?.note === expected, note);
+const waitDraft = (page, note) => waitForStored(page, ['draft', 'note'], note);
 
 async function expectStorageError(page, message) {
   const notice = page.locator('#storage-error');
@@ -241,13 +241,40 @@ async function repeatedRecovery(context) {
   b.on('dialog', dialog => dialog.accept());
 
   const field = await noteField(a);
+  await a.evaluate(() => {
+    const save = Hybrid.db.draft;
+    Hybrid.db.draft = async draft => {
+      if (draft.note === 'Третья правка') {
+        Hybrid.db.draft = save;
+        await new Promise(resolve => { window.releaseThirdDraft = resolve; });
+      }
+      return save(draft);
+    };
+  });
   await field.evaluate(input => {
     for (const note of ['Первая правка', 'Вторая правка', 'Третья правка']) {
       input.value = note;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }
   });
-  await waitDraft(a, 'Третья правка');
+  await a.waitForFunction(() => typeof window.releaseThirdDraft === 'function');
+  const parked = await read(a);
+  assert.equal(parked.revision, 2);
+  assert.equal(parked.draft.note, 'Вторая правка');
+  await a.evaluate(() => {
+    const read = Hybrid.db.read;
+    Hybrid.db.read = async () => {
+      const state = await read();
+      if (state.revision === 2) window.observedIntermediateDraft = true;
+      return state;
+    };
+  });
+  let settled = false;
+  const savedThird = waitDraft(a, 'Третья правка').then(() => { settled = true; });
+  await a.waitForFunction(() => window.observedIntermediateDraft === true);
+  assert.equal(settled, false, 'The third write is still deliberately blocked.');
+  await a.evaluate(() => window.releaseThirdDraft());
+  await savedThird;
   assert.equal((await read(a)).revision, 3);
 
   for (const [index, remote] of ['Третья правка', 'Новая правка A'].entries()) {
@@ -375,7 +402,7 @@ async function historyAndJSON(context) {
   await card.locator('summary').click();
   await card.getByRole('button', { name: 'Редактировать', exact: true }).click();
   await (await noteField(page)).fill('Правка старой тренировки');
-  await page.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Правка старой тренировки');
+  await waitForStored(page, ['editing', 'workout', 'note'], 'Правка старой тренировки');
   await page.reload();
   await ready(page);
   assert.equal(await page.locator('#workout-note').inputValue(), 'Правка старой тренировки');
@@ -416,7 +443,7 @@ async function historyAndJSON(context) {
     assert.deepEqual(imported.editing, exported.settings.editing);
     await nav(restored, 'today');
     await restored.locator('#clear-draft').click();
-    await restored.waitForFunction(async () => !(await Hybrid.db.read()).editing);
+    await waitForStored(restored, ['editing'], null);
     const workout = await seedWorkout(restored, 'new-session');
     const { id, completedAt, ...draft } = workout;
     await nav(restored, 'data');
@@ -481,7 +508,7 @@ async function staleHistoryAndImport(context) {
   await b.locator('.history-card summary').click();
   await b.getByRole('button', { name: 'Редактировать', exact: true }).click();
   await (await noteField(b)).fill('Правка истории B');
-  await b.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Правка истории B');
+  await waitForStored(b, ['editing', 'workout', 'note'], 'Правка истории B');
   const winner = { ...original, note: 'Правка истории A' };
   await a.evaluate(async workout => {
     const { revision } = await Hybrid.db.read();
@@ -555,7 +582,7 @@ async function pendingSavesAndCancel(context) {
   await page.locator('.history-card summary').click();
   await page.getByRole('button', { name: 'Редактировать', exact: true }).click();
   await (await noteField(page)).fill('Отменяемая правка');
-  await page.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Отменяемая правка');
+  await waitForStored(page, ['editing', 'workout', 'note'], 'Отменяемая правка');
   await page.evaluate(() => {
     const saveEditing = Hybrid.db.editing;
     Hybrid.db.editing = async value => {
@@ -588,7 +615,7 @@ async function staleExport(context) {
   await b.locator('.history-card summary').click();
   await b.getByRole('button', { name: 'Редактировать', exact: true }).click();
   await (await noteField(b)).fill('Изменённая тренировка');
-  await b.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Изменённая тренировка');
+  await waitForStored(b, ['editing', 'workout', 'note'], 'Изменённая тренировка');
   await a.reload();
   await ready(a);
   await a.locator('#finish').click();
@@ -636,7 +663,7 @@ async function exportSnapshotPriorities(context) {
   await b.locator('.history-card summary').click();
   await b.getByRole('button', { name: 'Редактировать', exact: true }).click();
   await (await noteField(b)).fill('Сохранённая правка');
-  await b.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Сохранённая правка');
+  await waitForStored(b, ['editing', 'workout', 'note'], 'Сохранённая правка');
   await nav(b, 'data');
   const stored = await read(b);
   const regular = await downloadJSON(b, b.locator('#export'));
@@ -647,7 +674,7 @@ async function exportSnapshotPriorities(context) {
   assert.deepEqual(regular.settings.templates, stored.templates);
   assert.deepEqual(regular.settings.legacySnapshot, stored.legacySnapshot);
   assert.equal(regular.settings.backup, stored.backup);
-  await b.waitForFunction(async timestamp => (await Hybrid.db.read()).backup === timestamp, regular.exportedAt);
+  await waitForStored(b, ['backup'], regular.exportedAt);
 
   // A competing writer advances the saved state; B still owns its local editor.
   await a.evaluate(async () => {

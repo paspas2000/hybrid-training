@@ -369,6 +369,7 @@
       setText('time', finished ? clock(observed.work + observed.rest) : clock(phase.durationMs - elapsed));
       $('time').setAttribute('aria-label', finished ? 'Подтверждённое время работы и восстановления' : 'До конца фазы');
       setText('exercise', exercise ? nameFor(exercise.exerciseId) : 'Итог серии');
+      $('burpee-standard').hidden = exercise?.exerciseId !== 'burpee';
       setText('next', exercise ? (phase.kind === 'rest' ? 'Далее · ' : '') + 'Раунд ' + exercise.round +
         (phase?.kind === 'work' && next ? ' · Далее ' + nameFor(next.exerciseId) : '') : '');
       $('progress').max = planned;

@@ -61,10 +61,13 @@
       measured.set(id, timing.elapsedSec);
       if (timing.elapsedSec > 0 && Hybrid.timing.countsAsPerformed(workout, id)) noteBlock(id);
     }
-    if (workout.intervalVersion === 1 && workout.intervalRuns.some(run =>
-      run.results.some((result, index) => run.phases[index].kind === 'work' && result.durationMs > 0))) noteBlock('anaerobic');
-    if (workout.runningVersion === 1 && workout.runningRuns.some(run =>
-      run.segments.some(segment => segment.durationMs > 0) || run.openElapsedMs > 0)) noteBlock('endurance');
+    if (workout.intervalRuns?.length || workout.runningRuns?.length) for (const fact of trainingFacts(workout)) {
+      if (fact.source === 'interval' && fact.phase.kind === 'work' && fact.result.status !== 'open' && fact.values.activeMs > 0) {
+        noteBlock(fact.block);
+      } else if (fact.source === 'running' && (fact.values.activeMs !== null || fact.values.distanceM !== null)) {
+        noteBlock(fact.block);
+      }
+    }
     const overlapping = measured.has('strength') && (measured.has('lower') || measured.has('upper')) ||
       (workout.legacyLayout === 'four' || workout.legacyBlockLayout) && measured.has('capacity') && measured.has('anaerobic');
     const lifecycle = workout.schemaVersion === 3 ? workout.lifecycle : undefined;
@@ -81,5 +84,166 @@
       !historyFacts(workout).blocks.length;
   }
 
-  Hybrid.historyFacts = { onlyUnconfirmedTiming, groupMembers, historyBlockId, historyFacts, lastMeasuredRecord };
+  function amount(value) {
+    if (typeof value === 'string' && /^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value)) {
+      value = Number(value.replace(',', '.'));
+    }
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+
+  function recordFacts(exercise, record) {
+    const id = exercise.exerciseId;
+    const sets = model.setCount(record);
+    const reps = amount(record.reps);
+    const distance = amount(record.distanceM);
+    const profile = exercise.recording;
+    const body = Boolean(record.bodyweightMode || profile?.type === 'bodyweight' ||
+      profile?.weight === 'added' || Hybrid.bodyweightIds.includes(id));
+    const basis = record.weightBasis === 'total' || record.weightBasis === 'perHand'
+      ? record.weightBasis : Hybrid.recording.key(exercise, record);
+    const rawWeight = amount(body ? record.addedWeightKg : record.weightKg);
+    const bodyweightMode = body ? record.bodyweightMode || (rawWeight > 0 ? 'weighted' : 'unknown') : null;
+    const weight = body || rawWeight === null ? null : basis === 'total' || !basis && !profile
+      ? rawWeight : basis.startsWith('implement:') ? rawWeight * profile.implements : null;
+    const olympic = model.olympicExercise(exercise);
+    const muscleUp = id === Hybrid.muscleUpId;
+    const outcome = model.attemptOutcome(exercise, record);
+    const observed = outcome.successful + outcome.failed > 0;
+    const count = muscleUp || !olympic && !observed ? (reps === 0 ? 0 : sets) : outcome.successful;
+    const duration = amount(record.durationSec);
+    const rounds = amount(record.rounds);
+    const volumeReps = reps === null ? null : reps * count;
+    const volumeWeight = body && record.bodyweightMode !== 'assisted' ? rawWeight : weight;
+    return {
+      basis, body, bodyweightMode, rawWeight, weight, olympic, outcome, count, distance, reps, sets,
+      implements: profile?.implements ?? null,
+      values: {
+        successfulAttempts: muscleUp ? volumeReps : observed ? outcome.successful : null,
+        reps: volumeReps, sets: olympic && !observed ? null : count,
+        volume: volumeWeight === null || volumeReps === null ? null : volumeWeight * volumeReps,
+        distanceM: distance === null ? null : distance * sets,
+        activeMs: duration === null ? null : duration * 1000 * sets,
+        rounds: rounds === null ? null : rounds * sets
+      }
+    };
+  }
+
+  // The journal already persists stable record IDs through validation and backup.
+  // New timer sessions carry the technique instructed by this app version.
+  const burpeeStandardPrefix = 'burpee-v1-';
+  const intervalRunId = id => burpeeStandardPrefix + id;
+
+  function intervalMeasurementId(runId, phaseId, id) {
+    return ['interval', runId, phaseId, id].join(':');
+  }
+
+  const journalKey = (exercise, record) => JSON.stringify([exercise.id, record.id]);
+
+  function intervalMeasurements(workout) {
+    const measurements = new Map();
+    for (const section of workout.sections || []) {
+      if (section.id !== 'anaerobic') continue;
+      for (const exercise of section.exercises) for (const record of exercise.records) {
+        const link = record.id?.match(/^interval:[^:]+:[^:]+:/)?.[0];
+        if (!link || record.pending) continue;
+        const key = JSON.stringify([link, exercise.exerciseId]);
+        if (!measurements.has(key)) measurements.set(key,{ weights:new Set(), reps:new Map() });
+        const entry=measurements.get(key), weight=amount(record.weightKg), reps=amount(record.reps);
+        if (weight !== null) entry.weights.add(weight);
+        if (reps !== null) entry.reps.set(journalKey(exercise, record),reps);
+      }
+    }
+    return measurements;
+  }
+
+  function* trainingFacts(workout) {
+    const base = { workoutId: workout.id, date: workout.date };
+    const phases = new Map();
+    const measurements = workout.intervalRuns?.length ? intervalMeasurements(workout) : new Map();
+    for (const [runIndex, run] of (workout.intervalRuns || []).entries()) {
+      const protocol = JSON.stringify(['interval', run.phases.map(p => [p.kind, p.exerciseId ?? null, p.durationMs, p.weightKg ?? null])]);
+      const byId = new Map(run.phases.map(phase => [phase.id, phase]));
+      const restByWork = new Map(), restsByExercise = new Map();
+      for (const [index, phase] of run.phases.entries()) {
+        if (phase.kind !== 'work' || index === run.phases.length - 1) continue;
+        const next = run.phases[index + 1];
+        const rest = next.kind === 'rest' ? next.durationMs : 0;
+        restByWork.set(phase.id, rest);
+        if (!restsByExercise.has(phase.exerciseId)) restsByExercise.set(phase.exerciseId, new Set());
+        restsByExercise.get(phase.exerciseId).add(rest);
+      }
+      let owner;
+      const owners = new Map(run.phases.map(phase => {
+        if (phase.kind === 'work') owner = phase.exerciseId;
+        return [phase.id, phase.exerciseId || (phase.kind === 'rest' ? owner : null)];
+      }));
+      const results = [...run.results];
+      if (workout.intervalVersion === 1 && run.openElapsedMs > 0) {
+        results.push({ phaseId: run.phaseId, durationMs: run.openElapsedMs, status: 'open' });
+      }
+      for (const result of results) {
+        const phase = byId.get(result.phaseId);
+        if (!phase || !owners.get(phase.id)) continue;
+        const rests = restsByExercise.get(phase.exerciseId);
+        const scheduledRestMs = restByWork.get(phase.id) ?? (rests?.size === 1 ? rests.values().next().value : null);
+        const link = run.id && phase.kind === 'work' ? intervalMeasurementId(run.id, phase.id, '') : null;
+        const weights = link && measurements.get(JSON.stringify([link, phase.exerciseId]))?.weights;
+        const loadKg = amount(phase.weightKg) ?? (weights?.size === 1 ? weights.values().next().value : null);
+        const standard = owners.get(phase.id) === 'burpee'
+          ? run.id?.startsWith(burpeeStandardPrefix) ? 'burpee-v1' : null : 'interval';
+        const fact = { ...base, source: 'interval', sourceId: JSON.stringify([run.id ?? runIndex, phase.id]),
+          block: 'anaerobic', exerciseId: owners.get(phase.id), protocol, run, phase, result, scheduledRestMs, loadKg, standard,
+          variant: null, profile: null, units: { activeMs: 'ms', weight: 'kg', reps: 'count' },
+          values: phase.kind === 'work' ? { activeMs: result.durationMs, rounds: Number(result.status === 'completed'),
+            ...(amount(result.reps) !== null ? { reps: amount(result.reps) } : {}) } : {} };
+        if (link) phases.set(link, fact);
+        yield fact;
+      }
+    }
+    for (const [index, run] of (workout.runningRuns || []).entries()) {
+      const segments = [...(run.segments || [])];
+      if (run.openElapsedMs > 0 && Number.isFinite(run.speedKmh)) {
+        segments.push({ speedKmh: run.speedKmh, durationMs: run.openElapsedMs });
+      }
+      const active = segments.reduce((sum, segment) => sum + segment.durationMs, 0);
+      const distance = segments.reduce((sum, segment) => sum + segment.speedKmh * segment.durationMs / 3600, 0);
+      const activeMs = run.corrections?.activeMs ?? (active > 0 ? active : null);
+      const distanceM = run.corrections?.distanceM ?? run.correctedDistanceM ?? (active > 0 ? distance : null);
+      yield { ...base, source: 'running', sourceId: run.id ?? index, block: 'endurance', exerciseId: 'run',
+        mode: 'treadmill', variant: null, profile: null, units: { activeMs: 'ms', distanceM: 'm', speed: 'km/h' }, corrections: run.corrections, incomplete: run.incomplete === true,
+        speed: activeMs > 0 && distanceM !== null ? distanceM / activeMs * 3600 : null,
+        values: { activeMs, distanceM } };
+    }
+    for (const section of workout.sections || []) for (const [exerciseIndex, exercise] of section.exercises.entries()) {
+      const block = historyBlockId(workout, section.id, exercise) ??
+        (section.id === 'strength' ? Hybrid.blockForExercise(exercise.exerciseId) : null);
+      for (const [index, record] of exercise.records.entries()) {
+        if (!hasResult(record) && !(model.isActual(record) && model.keys.some(key => amount(record[key]) !== null))) continue;
+        const prefix = record.id?.match(/^interval:[^:]+:[^:]+:/)?.[0];
+        const interval = prefix && phases.get(prefix);
+        const linked = interval?.exerciseId === exercise.exerciseId && interval.block === block ? interval : null;
+        const measured = recordFacts(exercise, record);
+        const values = { ...measured.values };
+        if (linked) {
+          delete values.activeMs;
+          delete values.rounds;
+          const measuredReps = measurements.get(JSON.stringify([prefix,exercise.exerciseId]))?.reps;
+          if (linked.values.reps != null || measuredReps?.size && measuredReps.keys().next().value !== journalKey(exercise, record)) delete values.reps;
+          else if (measuredReps?.size) {
+            const distinct = new Set(measuredReps.values());
+            values.reps = distinct.size === 1 ? distinct.values().next().value : null;
+          }
+        }
+        const activeMs = values.activeMs, distanceM = values.distanceM;
+        yield { ...base, source: 'journal', sourceId: record.id ?? JSON.stringify([section.id, exerciseIndex, index]),
+          block, exerciseId: exercise.exerciseId, exerciseEntryId: exercise.id ?? exerciseIndex, exercise, record, linked, ...measured, values,
+          missingFields: exercise.recording ? Hybrid.recording.fields(exercise.recording).filter(key => amount(record[key]) === null) : [],
+          mode: block === 'endurance' ? 'journal:' + (exercise.variant || '') : exercise.variant || null, variant: exercise.variant ?? null, profile: exercise.recording ?? null,
+          units: { weight: 'kg', distanceM: 'm', activeMs: 'ms', reps: 'count', speed: 'km/h' },
+          speed: activeMs > 0 && distanceM !== null ? distanceM / activeMs * 3600 : null };
+      }
+    }
+  }
+
+  Hybrid.historyFacts = { onlyUnconfirmedTiming, groupMembers, historyBlockId, historyFacts, lastMeasuredRecord, amount, recordFacts, trainingFacts, intervalMeasurementId, intervalRunId };
 })();

@@ -1,3 +1,4 @@
+const { waitForAsync } = require('./storage-wait.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const http = require('node:http');
@@ -165,7 +166,7 @@ const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', 
   await multi.getByRole('button',{name:'Редактировать',exact:true}).click();
   assert(await page.locator('#today-view').isVisible());
   await page.locator('#clear-draft').click();
-  await page.waitForFunction(async()=>!(await Hybrid.db.read()).editing);
+  await waitForAsync(page, async()=>!(await Hybrid.db.read()).editing);
   await ready();
   await nav.click();
   assert(await multi.evaluate(node=>node.open));
@@ -182,7 +183,7 @@ const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', 
   assert(await multi.evaluate(node=>node.open));
   assert.match(await multi.locator('.history-content').innerText(),/Смена темпа после правки/);
   await multi.getByRole('button',{name:'Повторить тренировку',exact:true}).click();
-  await page.waitForFunction(async()=>{
+  await waitForAsync(page, async()=>{
    const {draft,history}=await Hybrid.db.read();
    return history.length===2&&draft.sections.some(section=>section.exercises.some(exercise=>exercise.records.some(record=>record.pending)));
   });

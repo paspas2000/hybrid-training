@@ -23,6 +23,9 @@
   }
   function number(value, key, incomplete) {
     if (value == null || value === '') return null;
+    if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) {
+      throw new Error('Некорректный формат измерения.');
+    }
     if (incomplete && typeof value === 'string' && value.length < 32 && /^[0-9.,]*$/.test(value)) return value;
     const n = Number(typeof value === 'string' ? value.replace(',', '.') : value);
     if (!Number.isFinite(n) || n < 0 || n > limits[key] || ((key === 'reps' || key === 'rounds') && !Number.isInteger(n))) throw new Error(`Некорректное значение «${fields.find(f => f[0] === key)[1]}».`);
@@ -65,7 +68,7 @@
     return out;
   }
   const filled = rec => keys.some(key => rec[key] !== undefined && rec[key] !== null && rec[key] !== '') || !!rec.note?.trim() || Number(rec.attempts?.successful)>0 || Number(rec.attempts?.failed)>0 || rec.marked===true;
-  function validate(value, completed = false, incomplete = false) {
+  function validate(value, completed = false, incomplete = false, allowAttemptConflicts = false) {
     if (!value || ![2, 3].includes(value.schemaVersion) || !validDate(value.date) || !Array.isArray(value.sections)) throw new Error('Некорректная структура тренировки.');
     const definitions = [...Hybrid.sections, ...Hybrid.legacySections];
     const knownSections = new Set(definitions.map(section => section.id));
@@ -163,6 +166,9 @@
         const recordIds = new Set();
         const records = exercise.records.map(raw => {
           const clean = record(raw, incomplete);
+          if (!allowAttemptConflicts && hasAttemptConflict(exercise, clean)) {
+            throw new Error('Противоречивый исход попытки.');
+          }
           if (recordIds.has(clean.id)) throw new Error('Повторяющийся ID записи.'); recordIds.add(clean.id);
           return clean;
         }).filter(clean => (!completed||!clean.pending)&&(incomplete || filled(clean)));
@@ -260,13 +266,15 @@
     if (completed) { out.id = workoutId; out.completedAt = value.completedAt; }
     return validate(out, completed);
   }
-  function template(value) {
+  const template = value => readTemplate(value, validate);
+  const templateStored = value => readTemplate(value, validateStored);
+  function readTemplate(value, validateWorkout) {
     if (!value || typeof value !== 'object') throw new Error('Некорректный шаблон.');
     const out = {
       id: str(value.id, 150, 'ID шаблона', true),
       name: str(value.name, 100, 'Название шаблона', true),
       createdAt: str(value.createdAt, 80, 'Дата создания шаблона', true),
-      workout: validate(value.workout, false, false)
+      workout: validateWorkout(value.workout, false, false)
     };
     if(out.workout.lifecycle?.timerVersion===1){
       delete out.workout.lifecycle;
@@ -281,17 +289,27 @@
     if (!out.workout.sections.some(section => section.exercises.length)) throw new Error('Шаблон должен содержать хотя бы одно упражнение.');
     return out;
   }
+  // Explicit outcomes count attempts. Reps, when present, describe successful repetitions.
+  const olympicExercise = exercise => exercise.exerciseId !== Hybrid.muscleUpId &&
+    (Hybrid.attemptExerciseIds.includes(exercise.exerciseId) ||
+      Hybrid.exerciseProfiles[exercise.exerciseId]?.direction === 'olympic');
+  const hasReps = record => record.reps != null && record.reps !== '' && Number.isFinite(Number(record.reps));
+  function hasAttemptConflict(exercise, record) {
+    if (!olympicExercise(exercise) || !record.attempts || !hasReps(record)) return false;
+    const successful = Number(record.attempts.successful) || 0, failed = Number(record.attempts.failed) || 0;
+    return Number(record.reps) === 0 ? successful > 0 : failed > 0 && successful === 0;
+  }
+  const validateStored = (value, completed, incomplete) => validate(value, completed, incomplete, true);
   function attemptOutcome(exercise, record) {
-    if (record.pending) return {successful: 0, failed: 0};
-    const weightlifting = Hybrid.attemptExerciseIds.includes(exercise.exerciseId);
-    if (weightlifting && record.reps !== undefined && record.reps !== '' && Number(record.reps) === 0) return {successful: 0, failed: setCount(record)};
-    if (Number(record.attempts?.successful) + Number(record.attempts?.failed) > 0) return {successful: Number(record.attempts.successful), failed: Number(record.attempts.failed)};
-    if (weightlifting && Number(record.reps) > 0) return {successful: setCount(record), failed: 0};
-    return {successful: 0, failed: 0};
+    const unknown = { successful: 0, failed: 0 };
+    if (record.pending || exercise.exerciseId === Hybrid.muscleUpId || hasAttemptConflict(exercise, record)) return unknown;
+    if (record.attempts) return { successful: Number(record.attempts.successful) || 0, failed: Number(record.attempts.failed) || 0 };
+    if (!olympicExercise(exercise) || !hasReps(record)) return unknown;
+    return Number(record.reps) === 0 ? { successful: 0, failed: setCount(record) } : { successful: setCount(record), failed: 0 };
   }
   function metrics(exercise) {
     const actualRecords = (exercise.records || []).filter(r=>!r.pending&&filled(r));
-    const weightlifting = Hybrid.attemptExerciseIds.includes(exercise.exerciseId);
+    const weightlifting = olympicExercise(exercise);
     const records = actualRecords.filter(record => {
       const outcome = attemptOutcome(exercise, record);
       return weightlifting ? outcome.successful > 0 : !(outcome.failed > 0 && outcome.successful === 0);
@@ -368,5 +386,5 @@
   function parseDuration(value){const text=String(value).trim();if(!text)return null;let n;if(/^\d+:\d{2}(?:[.,]\d+)?$/.test(text)){const [min,sec]=text.replace(',','.').split(':');if(Number(sec)>=60)throw Error('Секунды после двоеточия: от 00 до 59.');n=Number(min)*60+Number(sec)}else if(/^\d+(?:[.,]\d+)?$/.test(text))n=Number(text.replace(',','.'));else throw Error('Время: секунды или мин:сек, например 5 или 1:30.');if(!Number.isFinite(n)||n>limits.durationSec)throw Error('Слишком большая длительность.');return n}
   function formatDuration(value){if(value===undefined||value===null||value==='')return '';const n=Math.round(Number(value)*1000)/1000,min=Math.floor(n/60),sec=Math.round((n-min*60)*1000)/1000;return min+':'+(sec<10?'0':'')+String(sec)}
 
-  Hybrid.model = { attemptOutcome, setCount, isActual, pendingCount, actualize, parseDuration, formatDuration, attemptBreakdown, distanceResults, fields, keys, weightBases, bodyweightModes, uid, today, empty, validate, legacy, template, filled, metrics, dailyMetrics };
+  Hybrid.model = { attemptOutcome, olympicExercise, hasAttemptConflict, validateStored, setCount, isActual, pendingCount, actualize, parseDuration, formatDuration, attemptBreakdown, distanceResults, fields, keys, weightBases, bodyweightModes, uid, today, empty, validate, legacy, template, templateStored, filled, metrics, dailyMetrics };
 })();

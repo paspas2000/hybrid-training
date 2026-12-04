@@ -77,3 +77,20 @@ assert.equal(storedCompatible.algorithmVersion, 2);
 assert.throws(invalidPlan, /текущую или следующую/);
 assert.equal(roundTrip, backup);
 console.log('Weekly plan storage and backup contracts passed.');
+
+const typedPlanBackup = vm.runInContext(`
+  const typed = weeklyStorage.confirm(approved, start, 3,
+    [{block:'lower',exerciseId:'deadlift',metric:'reps',target:30,intensity:{basis:'total',weightKg:80}}],
+    [workout], today, uid, at);
+  fullBackup.build({...typed, revision:4, history:[workout], conflicts:[]}, at);
+`, context);
+assert.equal(typedPlanBackup.storageVersion,6);
+assert.equal(typedPlanBackup.settings.plans[0].revisions.length,2);
+assert.equal(typedPlanBackup.settings.plans[0].revisions[0].goals[0].target,20);
+context.typedPlanBackup = typedPlanBackup;
+const testBackup = expression => vm.runInContext(expression,context);
+assert.equal(testBackup('fullBackup.parse(fullBackup.serialize(typedPlanBackup)).settings.plans[0].revisions[1].goals[0].intensity.weightKg'),80);
+assert.throws(()=>testBackup('fullBackup.validate({...typedPlanBackup,storageVersion:5})'),/протокол хранилища v6/);
+assert.throws(()=>testBackup('fullBackup.validate({...typedPlanBackup,storageVersion:99})'),/протокол хранилища/);
+assert.throws(()=>testBackup('(({storageVersion,...rest})=>fullBackup.validate(rest))(typedPlanBackup)'),/протокол хранилища v6/);
+console.log('PASS: typed plans survive backup round-trip and require protocol 6.');

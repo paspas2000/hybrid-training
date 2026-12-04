@@ -21,74 +21,12 @@
     return shiftDay(day, -((weekday + 6) % 7));
   }
 
-  function amount(value) {
-    if (typeof value === 'string') {
-      if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value)) return null;
-      value = Number(value.replace(',', '.'));
-    }
-    return Number.isFinite(value) && value >= 0 ? value : null;
-  }
-
-  function bodyweight(exercise, record) {
-    return !!record.bodyweightMode || exercise.recording?.type === 'bodyweight' ||
-      exercise.recording?.weight === 'added' || Hybrid.bodyweightIds.includes(exercise.exerciseId);
-  }
-
-  function referenceWeight(exercise, record) {
-    const profile = exercise.recording;
-    const weight = amount(record.weightKg);
-    if (bodyweight(exercise, record) || weight === null) return null;
-    if (record.weightBasis === 'total') return weight;
-    if (profile?.weight === 'implement') return weight * profile.implements;
-    if (profile && profile.weight !== 'total' || record.weightBasis) return null;
-    return weight;
-  }
-
-  function measured(record) {
-    return !record.pending && (record.marked === true ||
-      Number(record.attempts?.successful) > 0 || Number(record.attempts?.failed) > 0 ||
-      model.keys.some(key => amount(record[key]) !== null));
-  }
-
-  function* entries(workout) {
-    for (const section of workout.sections) {
-      for (const exercise of section.exercises) {
-        const block = exerciseBlock(workout, section, exercise);
-        for (const record of exercise.records) {
-          if (measured(record)) yield { block, exercise, record };
-        }
-      }
-    }
-  }
-
   function exerciseBlock(workout, section, exercise) {
     return historyFacts.historyBlockId(workout, section.id, exercise) ??
       (section.id === 'strength' ? Hybrid.blockForExercise(exercise.exerciseId) : null);
   }
 
-  function olympic(exercise) {
-    return Hybrid.attemptExerciseIds.includes(exercise.exerciseId) ||
-      Object.hasOwn(Hybrid.exerciseProfiles, exercise.exerciseId) &&
-      Hybrid.exerciseProfiles[exercise.exerciseId].direction === 'olympic';
-  }
-
-  function rule(block, exercise) {
-    if (block === 'skill' && olympic(exercise)) return 'attempt';
-    if (block === 'lower' || block === 'upper') return 'strength';
-    return null;
-  }
-
-  function outcome(exercise, record) {
-    const standard = model.attemptOutcome(exercise, record);
-    if (!olympic(exercise) || Hybrid.attemptExerciseIds.includes(exercise.exerciseId) ||
-        standard.successful || standard.failed) return standard;
-    return amount(record.reps) > 0 ? { successful: model.setCount(record), failed: 0 } : standard;
-  }
-
-  function isSuccessful(exercise, record) {
-    const result = outcome(exercise, record);
-    return result.successful > 0 || !olympic(exercise) && !result.failed;
-  }
+  const { amount, trainingFacts } = historyFacts;
 
   function stronger(previous, candidate) {
     if (!previous || candidate.referenceWeightKg > previous.referenceWeightKg) return candidate;
@@ -102,13 +40,13 @@
     const candidates = new Map(), stale = new Map(), lastDay = new Map();
     const ids = new Set(exerciseIds);
     for (const workout of history) {
-      for (const { block, exercise, record } of entries(workout)) {
+      for (const { block, exercise, record, weight, olympic, outcome } of trainingFacts(workout)) {
+        if (!exercise) continue;
         const { exerciseId } = exercise;
         ids.add(exerciseId);
         if (workout.date >= start) continue;
-        const method = rule(block, exercise);
-        const weight = referenceWeight(exercise, record);
-        if (!(weight > 0) || !method || !isSuccessful(exercise, record) || method === 'strength' && !(amount(record.reps) >= 3)) continue;
+        const method = block === 'skill' && olympic ? 'attempt' : ['lower', 'upper'].includes(block) ? 'strength' : null;
+        if (!(weight > 0) || !method || (olympic ? !outcome.successful : outcome.failed > 0 && !outcome.successful) || method === 'strength' && !(amount(record.reps) >= 3)) continue;
         const candidate = {
           sourceDate: workout.date, sourceWorkoutId: workout.id, sourceRecordId: record.id,
           referenceWeightKg: weight, thresholdRatio, thresholdWeightKg: weight * thresholdRatio
@@ -143,71 +81,30 @@
     });
   }
 
-  function recordMetrics(exercise, record, weight) {
-    const count = model.setCount(record);
-    const result = outcome(exercise, record);
-    const repsPerSet = amount(record.reps);
-    const attempts = olympic(exercise) || result.successful > 0;
-    const successfulSets = attempts ? result.successful : repsPerSet === 0 ? 0 : count;
-    const reps = (repsPerSet ?? 0) * successfulSets;
-    return {
-      successfulAttempts: result.successful, reps, sets: successfulSets,
-      volume: (weight ?? amount(record.addedWeightKg) ?? 0) * reps,
-      distanceM: (amount(record.distanceM) ?? 0) * count,
-      activeMs: (amount(record.durationSec) ?? 0) * 1000 * count,
-      rounds: (amount(record.rounds) ?? 0) * count
-    };
-  }
-
-  function timerLoads(workout) {
-    const loads = [];
-    for (const run of workout.intervalRuns || []) {
-      const phases = new Map(run.phases.map(phase => [phase.id, phase]));
-      const addPhase = (id, durationMs) => {
-        const phase = phases.get(id);
-        if (phase?.kind === 'work' && durationMs > 0) loads.push({
-          block: 'anaerobic', exerciseId: phase.exerciseId, working: true, values: { activeMs: durationMs }
-        });
-      };
-      for (const result of run.results) addPhase(result.phaseId, result.durationMs);
-      if (workout.intervalVersion === 1) addPhase(run.phaseId, run.openElapsedMs);
-    }
-    for (const run of workout.runningRuns || []) {
-      const segments = run.openElapsedMs
-        ? [...run.segments, { speedKmh: run.speedKmh, durationMs: run.openElapsedMs }]
-        : run.segments;
-      const calculated = segments.reduce((total, segment) => ({
-        activeMs: total.activeMs + segment.durationMs,
-        distanceM: total.distanceM + segment.speedKmh * (segment.durationMs / 3600)
-      }), { activeMs: 0, distanceM: 0 });
-      if (calculated.activeMs > 0) loads.push({ block: 'endurance', exerciseId: 'run', working: true, values: calculated });
-    }
-    return loads;
+  function qualified(fact, references) {
+    const { block, exerciseId, weight, body, olympic } = fact;
+    if (body || !(block === 'skill' && olympic || ['lower', 'upper'].includes(block))) return true;
+    const threshold = references.get(exerciseId)?.thresholdWeightKg;
+    return !Number.isFinite(threshold) || weight === null ? null : weight >= threshold;
   }
 
   function workoutLoads(workout, references) {
-    const loads = timerLoads(workout);
+    const loads = [];
     const groupLoads = new Map();
-    for (const { block, exercise, record } of entries(workout)) {
-      if (!isSuccessful(exercise, record)) continue;
-      const weight = referenceWeight(exercise, record);
-      const { exerciseId } = exercise;
-      const ref = references.get(exerciseId);
-      const threshold = ref?.thresholdWeightKg;
-      const working = !rule(block, exercise) || bodyweight(exercise, record) || threshold === undefined ||
-        weight !== null && (weight >= threshold || threshold - weight <= Number.EPSILON * weight);
-      const values = recordMetrics(exercise, record, weight);
-      const load = { block, exerciseId, values, working };
+    for (const fact of trainingFacts(workout)) {
+      const { block, exerciseId, exercise, record, values } = fact;
+      const working = qualified(fact, references) === true;
+      const load = { ...fact, block, exerciseId, values: { ...values }, working };
       loads.push(load);
-      if (exercise.groupId) {
+      if (exercise?.groupId) {
         const key = JSON.stringify([exercise.groupId, exerciseId]);
         if (!groupLoads.has(key)) groupLoads.set(key, []);
         groupLoads.get(key).push({ load, round: record.circuitRound });
       }
     }
     for (const group of workout.groups || []) {
-      const result = group.result && measured(group.result) ? amount(group.result.rounds) ?? 0 : 0;
-      const counted = (group.roundResults || []).filter(measured).length;
+      const result = group.result && !group.result.pending ? amount(group.result.rounds) ?? 0 : 0;
+      const counted = (group.roundResults || []).filter(record => !record.pending && (record.marked || model.keys.some(key => amount(record[key]) !== null))).length;
       const confirmed = Math.max(amount(group.rounds) ?? 0, result, counted);
       const seen = new Set();
       for (const { section, exercise } of historyFacts.groupMembers(workout, group)) {
@@ -217,24 +114,61 @@
         const members = groupLoads.get(JSON.stringify([group.id, exerciseId])) ?? [];
         const block = exerciseBlock(workout, section, exercise);
         const rounds = items => new Set(items.map(item => item.round).filter(Boolean)).size;
-        const explicit = items => items.reduce((sum, item) => sum + item.load.values.rounds, 0);
-        const workingMembers = members.filter(item => item.load.working);
-        const unrestricted = !rule(block, exercise) || bodyweight(exercise, {}) ||
-          references.get(exerciseId)?.thresholdWeightKg === undefined;
+        const explicit = items => items.reduce((sum, item) => sum + (item.load.values.rounds ?? 0), 0);
+        for (const { load } of members) if (confirmed || rounds(members)) {
+          if (load.values.rounds === null) delete load.values.rounds;
+        }
         const totalExtra = Math.max(0, Math.max(confirmed, rounds(members)) - explicit(members));
-        const workingExtra = Math.min(totalExtra, unrestricted ? totalExtra :
-          Math.max(0, rounds(workingMembers) - explicit(workingMembers)));
-        if (workingExtra) loads.push({ block, exerciseId, working: true, values: { rounds: workingExtra } });
-        if (totalExtra > workingExtra) loads.push({
-          block, exerciseId, working: false, values: { rounds: totalExtra - workingExtra }
-        });
+        if (totalExtra) loads.push({ block, exerciseId, working: true, values: { rounds: totalExtra } });
       }
     }
     return loads;
   }
 
+  function intensityBand(goal, item) {
+    const target = goal.intensity;
+    if (goal.block === 'anaerobic') {
+      if (item.source !== 'interval' || item.phase.kind !== 'work') return 'unknown';
+      if (item.phase.durationMs !== target.workMs ||
+          item.scheduledRestMs !== null && item.scheduledRestMs !== target.restMs ||
+          target.weightKg !== undefined && item.loadKg !== null && item.loadKg !== target.weightKg) return 'different';
+      if (item.scheduledRestMs === null || target.weightKg !== undefined && item.loadKg === null) return 'unknown';
+      return 'exact';
+    }
+    let actual;
+    if (goal.block === 'endurance') actual = item.speed;
+    else if (target.basis === 'total') actual = item.weight;
+    else if (target.basis === 'implement') {
+      if (item.basis?.startsWith('implement:') || item.basis === 'perImplement' || item.basis === 'perHand') actual = item.rawWeight;
+      else if (item.implements === 1) actual = item.weight;
+    } else if (item.bodyweightMode === 'self') actual = 0;
+    else if (item.bodyweightMode === 'weighted') actual = item.rawWeight;
+    const expected = target.speedKmh ?? target.weightKg;
+    return !Number.isFinite(actual) ? 'unknown' : actual < expected ? 'below' : actual > expected ? 'above' : 'exact';
+  }
+
+  function execution(goal, items) {
+    const matching = items.filter(item => Object.hasOwn(item.values, goal.metric));
+    const known = matching.filter(item => item.values[goal.metric] != null);
+    const total = known.length ? known.reduce((sum, item) => sum + item.values[goal.metric], 0) : items.length ? null : 0;
+    const incomplete = matching.length > known.length || total === null;
+    const row = total === null || incomplete && !goal.block
+      ? { target: goal.target, fact: null, remaining: null, percent: null, delta: null, excess: null }
+      : progress(goal.target, total);
+    let intensityVolumes, onTarget, distribution;
+    if (goal.intensity) {
+      intensityVolumes = goal.block === 'anaerobic' ? { exact: 0, different: 0, unknown: 0 } : { below: 0, exact: 0, above: 0, unknown: 0 };
+      for (const item of known) intensityVolumes[intensityBand(goal, item)] += item.values[goal.metric];
+      onTarget = total === null ? null : progress(goal.target, intensityVolumes.exact + (intensityVolumes.above ?? 0));
+      distribution = total > 0 ? Object.fromEntries(Object.entries(intensityVolumes).map(([band, value]) => [band, value / total * 100])) : null;
+    }
+    const attempts = goal.block === 'skill' && items.some(item => item.olympic && item.outcome?.successful + item.outcome?.failed > 0)
+      ? items.reduce((sum, item) => sum + (item.olympic ? item.outcome?.failed ?? 0 : 0), 0) : null;
+    return { ...row, total, incomplete, intensityVolumes, distribution, onTarget, failedAttempts: attempts };
+  }
+
   function progress(target, fact) {
-    return { target, fact, remaining: Math.max(0, target - fact), percent: target > 0 ? fact / target * 100 : null, delta: fact - target };
+    return { target, fact, remaining: Math.max(0, target - fact), excess: Math.max(0, fact - target), percent: target > 0 ? fact / target * 100 : null, delta: fact - target };
   }
 
   const approved = plan => plan?.revisions.findLast(revision => revision.status === 'approved');
@@ -249,13 +183,12 @@
     const sessions = progress(revision.plannedSessions,
       workouts.filter(workout => !historyFacts.onlyUnconfirmedTiming(workout)).length);
     const goals = revision.goals.map(goal => {
-      const items = loads.filter(load => load.exerciseId === goal.exerciseId);
-      const fact = items.reduce((total, item) => total + (item.working ? item.values[goal.metric] ?? 0 : 0), 0);
-      const total = items.reduce((sum, item) => sum + (item.values[goal.metric] ?? 0), 0);
-      const row = progress(goal.target, fact);
+      const items = loads.filter(load => load.exerciseId === goal.exerciseId &&
+        (!goal.block || load.block === goal.block) && (!goal.mode || load.mode === goal.mode));
+      const row = execution(goal, items);
       return {
-        ...goal, ...row, total, reference: references.get(goal.exerciseId),
-        perSession: sessions.remaining > 0 ? row.remaining / sessions.remaining : null,
+        ...goal, ...row, reference: references.get(goal.exerciseId),
+        perSession: sessions.remaining > 0 && row.remaining !== null ? row.remaining / sessions.remaining : null,
         blocks: [...new Set(items.map(item => item.block).filter(Boolean))]
       };
     });
@@ -263,5 +196,12 @@
     return { sessions, goals, workingVolume };
   }
 
-  Hybrid.weeklyPlan = { metrics, shiftDay, weekStart, approved, freezeReferences, summarize };
+  function compare(start, plan, history, references) {
+    const approvedRevisions = plan?.revisions.filter(revision => revision.status === 'approved') ?? [];
+    const first = approvedRevisions[0], latest = approvedRevisions.at(-1);
+    if (!first || first === latest) return null;
+    return { original: summarize(start, first, history, references), current: summarize(start, latest, history, references) };
+  }
+
+  Hybrid.weeklyPlan = { compare, metrics, shiftDay, weekStart, approved, freezeReferences, summarize, qualified };
 })();

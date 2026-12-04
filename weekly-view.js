@@ -33,44 +33,107 @@
       render();
     }
 
-    function addGoal(goal = {}) {
+    const { goalMetrics, validateGoal } = Hybrid.storageModel;
+    const bands = { below: 'Ниже цели', exact: 'На уровне цели', above: 'Выше цели',
+      unknown: 'Интенсивность неизвестна', different: 'Другой протокол' };
+    const modeNames = { treadmill: 'Беговая дорожка', 'journal:': 'Ручная запись без варианта' };
+    const modeName = mode => modeNames[mode] ?? mode.slice('journal:'.length);
+    const blockName = block => Hybrid.sections.find(section => section.id === block)?.title ?? block;
+    const eligible = entry => Object.hasOwn(goalMetrics, entry.sectionId) && (entry.sectionId !== 'skill' ||
+      entry.id === Hybrid.muscleUpId || Hybrid.attemptExerciseIds.includes(entry.id) ||
+      Hybrid.exerciseProfiles[entry.id]?.direction === 'olympic');
+
+    function labelled(label, input) {
+      const field = el('label', label);
+      field.append(input);
+      return field;
+    }
+
+    function numeric(key, value, min = 0, step = 'any') {
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.inputMode = step === '1' ? 'numeric' : 'decimal';
+      input.dataset.goalField = key;
+      input.min = String(min);
+      input.step = step;
+      input.value = value ?? '';
+      return input;
+    }
+
+    function addGoal(original = {}) {
       const row = el('div', '', 'weekly-goal-input');
       const exercise = document.createElement('select');
       exercise.required = true;
       exercise.add(new Option('Выбери упражнение', ''));
-      for (const [id, entry] of lookup) exercise.add(new Option(entry.name, id));
-      if (goal.exerciseId && !lookup.has(goal.exerciseId)) exercise.add(new Option(goal.exerciseId, goal.exerciseId));
-      exercise.value = goal.exerciseId ?? '';
-      const metric = document.createElement('select');
-      for (const [id, label] of Object.entries(metrics)) metric.add(new Option(label, id));
-      metric.value = goal.metric ?? 'reps';
-      exercise.onchange = () => {
-        const profile = lookup.get(exercise.value);
-        metric.value = Hybrid.attemptExerciseIds.includes(exercise.value) ? 'successfulAttempts' :
-          profile?.sectionId === 'endurance' ? 'distanceM' : 'reps';
-        for (const node of goalList.querySelectorAll('select[required]')) node.setCustomValidity('');
-      };
-      const target = document.createElement('input');
-      target.type = 'number';
-      target.step = 'any';
-      target.min = '0.000001';
-      target.required = true;
-      target.inputMode = 'decimal';
-      target.value = goal.target === undefined ? '' : String(goal.metric === 'activeMs' ? goal.target / 60000 : goal.target);
-      const labelled = (label, input) => {
-        const field = el('label', label);
-        field.append(input);
-        return field;
-      };
+      for (const [id, entry] of lookup) if (eligible(entry)) exercise.add(new Option(blockName(entry.sectionId) + ' · ' + entry.name, id));
+      if (original.exerciseId && ![...exercise.options].some(option => option.value === original.exerciseId)) {
+        exercise.add(new Option(lookup.get(original.exerciseId)?.name ?? original.exerciseId, original.exerciseId));
+      }
+      exercise.value = original.exerciseId ?? '';
+      const fields = el('div', '', 'weekly-goal-fields');
       const remove = btn('×', () => {
         const neighbor = row.previousElementSibling?.querySelector('select') || add;
         row.remove();
         for (const node of goalList.querySelectorAll('select[required]')) node.setCustomValidity('');
         neighbor.focus();
       }, 'icon-button', 'Удалить цель');
-      row.append(labelled('Упражнение', exercise), labelled('Показатель', metric), labelled('Цель', target), remove);
-      row.goal = { exercise, metric, target, original: goal };
+
+      function configure(saved = {}) {
+        fields.replaceChildren();
+        const entry = lookup.get(exercise.value);
+        const block = saved.block ?? (!saved.metric && eligible(entry ?? {}) ? entry.sectionId : null);
+        const metric = block ? goalMetrics[block] : saved.metric;
+        row.goal = { exercise, block, metric, original: saved };
+        if (!metric) return;
+        const whole = ['reps', 'successfulAttempts'].includes(metric);
+        const target = numeric('target', metric === 'activeMs' && saved.target !== undefined ? saved.target / 60000 : saved.target,
+          whole ? 1 : Number.EPSILON, whole ? '1' : 'any');
+        target.required = true;
+        row.goal.target = target;
+        fields.append(labelled(metrics[metric], target));
+        if (!block) fields.append(el('p', 'Цель прежнего формата. Для нового формата добавь цель заново.', 'weekly-detail'));
+        const intensity = saved.intensity ?? {};
+        if (block === 'endurance') {
+          const speed = numeric('speed', intensity.speedKmh, Number.EPSILON);
+          const mode = document.createElement('select');
+          mode.dataset.goalField = 'mode';
+          const id = exercise.value;
+          const modes = new Set(id === 'run' ? ['treadmill', 'journal:'] : ['journal:']);
+          for (const variant of Hybrid.defaultVariants[id] ?? []) modes.add('journal:' + variant);
+          for (const workout of read().history) for (const fact of Hybrid.historyFacts.trainingFacts(workout)) {
+            if (fact.exerciseId === id && fact.block === block && fact.mode) modes.add(fact.mode);
+          }
+          if (saved.mode) modes.add(saved.mode);
+          for (const item of modes) mode.add(new Option(modeName(item), item));
+          mode.value = saved.mode ?? mode.options[0].value;
+          Object.assign(row.goal, { speed, mode });
+          fields.append(labelled('Режим', mode), labelled('Скорость, км/ч', speed));
+        } else if (block === 'anaerobic') {
+          const work = numeric('work', intensity.workMs == null ? '' : intensity.workMs / 1000, 0.001);
+          const rest = numeric('rest', intensity.restMs == null ? '' : intensity.restMs / 1000);
+          const weight = numeric('weight', intensity.weightKg);
+          Object.assign(row.goal, { work, rest, weight });
+          fields.append(labelled('Работа, с', work), labelled('Отдых, с', rest), labelled('Нагрузка, кг', weight));
+        } else if (block) {
+          const profile = Hybrid.recording.resolve({ ...entry, id: exercise.value });
+          if (block !== 'capacity' && !['added', 'implement', 'total'].includes(profile.weight) && !intensity.basis) return;
+          const basis = intensity.basis ?? (block === 'capacity' ? 'implement' :
+            Hybrid.bodyweightIds.includes(exercise.value) || profile.weight === 'added' ? 'added' :
+              profile.weight === 'implement' ? 'implement' : 'total');
+          const weight = numeric('weight', intensity.weightKg);
+          Object.assign(row.goal, { basis, weight });
+          fields.append(labelled(basis === 'implement' ? 'Вес одного снаряда, кг' :
+            basis === 'added' ? 'Доп. вес, кг (0 — свой вес)' : 'Вес, кг', weight));
+        }
+      }
+
+      exercise.onchange = () => {
+        for (const node of goalList.querySelectorAll('select[required]')) node.setCustomValidity('');
+        configure();
+      };
+      row.append(labelled('Упражнение', exercise), remove, fields);
       goalList.append(row);
+      configure(original);
       return exercise;
     }
 
@@ -81,22 +144,27 @@
     }
 
     function values(row) {
-      const { exercise, metric, target, original } = row.goal;
-      const goal = {
-        exerciseId: exercise.value, metric: metric.value,
-        target: metric.value === 'activeMs' ? target.valueAsNumber * 60000 : target.valueAsNumber
-      };
-      if (original.exerciseId === goal.exerciseId && original.metric === goal.metric && original.guidance) {
-        goal.guidance = original.guidance;
-      }
+      const { exercise, block, metric, target, original, weight, basis, speed, mode, work, rest } = row.goal;
+      const goal = { exerciseId: exercise.value, metric,
+        target: metric === 'activeMs' ? Math.round(target.valueAsNumber * 60000) : target.valueAsNumber };
+      if (!block) return { ...original, ...goal };
+      goal.block = block;
+      if (mode) goal.mode = mode.value;
+      if (speed?.value) goal.intensity = { speedKmh: speed.valueAsNumber };
+      if (work && (work.value || rest.value || weight.value)) {
+        if (!work.value || !rest.value) throw Error('Для интервального протокола укажи работу и отдых.');
+        goal.intensity = { workMs: Math.round(work.valueAsNumber * 1000), restMs: Math.round(rest.valueAsNumber * 1000) };
+        if (weight.value) goal.intensity.weightKg = weight.valueAsNumber;
+      } else if (basis && weight.value) goal.intensity = { weightKg: weight.valueAsNumber, basis };
+      validateGoal(goal);
       return goal;
     }
 
-    function tiles(row, metric) {
+    function tiles(row, metric, volume = false) {
       const box = el('dl', '', 'weekly-metrics');
       const delta = row.delta > 0 ? '+' + number(row.delta, metric) : number(row.delta, metric);
       const values = [['План', number(row.target, metric)], ['Факт', number(row.fact, metric)],
-        ['Остаток', number(row.remaining, metric)], ['Выполнение', row.percent === null ? '—' : number(row.percent) + '%'],
+        [volume && row.excess > 0 ? 'Сверх цели' : 'Остаток', number(volume && row.excess > 0 ? row.excess : row.remaining, metric)], [volume ? 'Общий объём' : 'Выполнение', row.percent === null ? '—' : number(row.percent) + '%'],
         ['Отклонение', delta]];
       for (const [label, value] of values) {
         const tile = el('div');
@@ -106,40 +174,66 @@
       return box;
     }
 
-    function referenceText(reference) {
-      if (!reference?.thresholdWeightKg) return '';
-      return 'Порог 21/80 · ' + number(reference.thresholdWeightKg) + ' кг суммарно' +
-        (reference.sourceKind === 'stale' ? ' · устаревшая опора' : '');
+    function intensityText(goal) {
+      const value = goal.intensity;
+      if (!value) return '';
+      if (goal.block === 'anaerobic') return 'Работа ' + number(value.workMs / 1000) +
+        ' с · отдых ' + number(value.restMs / 1000) + ' с' + (value.weightKg === undefined ? '' : ' · ' + number(value.weightKg) + ' кг');
+      if (goal.block === 'endurance') return number(value.speedKmh) + ' км/ч';
+      return number(value.weightKg) + ' кг' + (value.basis === 'implement' ? ' на снаряд' :
+        value.basis === 'added' ? value.weightKg === 0 ? ' · свой вес' : ' дополнительно' : '');
     }
 
-    function renderReport(state, revision) {
+    function renderGoals(result, title, className = '') {
+      const goals = el('section', '', 'weekly-goals ' + className);
+      goals.append(el('h2', title));
+      if (!result.goals.length) goals.append(el('p', 'В этой редакции нет целей.', 'muted'));
+      for (const goal of result.goals) {
+        const line = el('article', '', 'weekly-goal');
+        const intensity = intensityText(goal);
+        line.append(el('h3', lookup.get(goal.exerciseId)?.name ?? goal.exerciseId),
+          el('p', [metrics[goal.metric], goal.mode && modeName(goal.mode), intensity].filter(Boolean).join(' · '), 'weekly-detail'),
+          tiles(goal, goal.metric, true));
+        if (goal.incomplete) line.append(el('p', goal.total === null ? 'Измерений объёма нет.' :
+          'Показан известный подытог. Часть измерений отсутствует.', 'weekly-detail'));
+        if (goal.failedAttempts !== null) line.append(el('p', 'Неудачные попытки · ' + goal.failedAttempts, 'weekly-detail'));
+        if (goal.onTarget) {
+          const label = goal.block === 'anaerobic' ? 'Объём по целевому протоколу' : 'Объём на цели и выше';
+          line.append(el('p', label + ' · ' + number(goal.onTarget.fact, goal.metric) + ' / ' +
+            number(goal.target, goal.metric) + ' · ' + number(goal.onTarget.percent) + '%', 'weekly-detail'));
+          const list = el('ul', '', 'weekly-bands');
+          for (const [band, value] of Object.entries(goal.intensityVolumes)) {
+            list.append(el('li', bands[band] + ' · ' + number(value, goal.metric) + (goal.distribution ? ' (' + number(goal.distribution[band]) + '%)' : '')));
+          }
+          if (list.childElementCount) line.append(list);
+        }
+        goals.append(line);
+      }
+      return goals;
+    }
+
+    function renderReport(state, plan, revision) {
       report.replaceChildren();
       if (!revision) {
         report.append(el('p', state.available ? 'План на эту неделю ещё не подтверждён.' :
           'План доступен после обновления хранилища во вкладке «Данные».', 'muted'));
         return;
       }
-      const result = summarize(selected, revision, state.history, activeReferences(state.references), state.draft);
+      const references = activeReferences(state.references);
+      const result = summarize(selected, revision, state.history, references);
       const summary = el('article', '', 'workout-surface weekly-summary');
-      summary.append(el('h2', 'Тренировки'), tiles(result.sessions),
-        el('p', 'Рабочий объём · ' + number(result.workingVolume) + ' кг', 'weekly-detail'));
-      report.append(summary);
-      if (!result.goals.length) return;
-      const goals = el('section', '', 'weekly-goals');
-      goals.append(el('h2', 'Цели по упражнениям'));
-      for (const goal of result.goals) {
-        const line = el('article', '', 'weekly-goal');
-        line.append(el('h3', lookup.get(goal.exerciseId)?.name ?? goal.exerciseId),
-          el('p', metrics[goal.metric], 'weekly-detail'), tiles(goal, goal.metric));
-        const notes = [];
-        if (goal.total !== goal.fact) notes.push('Полный факт · ' + number(goal.total, goal.metric));
-        if (goal.perSession > 0) notes.push('На оставшуюся тренировку · ' + number(goal.perSession, goal.metric));
-        const threshold = referenceText(goal.reference);
-        if (threshold) notes.push(threshold);
-        if (notes.length) line.append(el('p', notes.join('  /  '), 'weekly-detail'));
-        goals.append(line);
+      summary.append(el('h2', 'Тренировки'), tiles(result.sessions));
+      report.append(summary, renderGoals(result, 'Цели по упражнениям'));
+      const comparison = Hybrid.weeklyPlan.compare(selected, plan, state.history, references);
+      if (comparison) {
+        const panel = el('details', '', 'weekly-comparison');
+        panel.append(el('summary', 'Сравнить первоначальный и актуальный планы'));
+        const columns = el('div', '', 'weekly-editions');
+        columns.append(renderGoals(comparison.original, 'Первоначальный план'),
+          renderGoals(comparison.current, 'Актуальный план'));
+        panel.append(columns);
+        report.append(panel);
       }
-      report.append(goals);
     }
 
     function render() {
@@ -177,7 +271,7 @@
           new Option('Редакция ' + (index + 1) + ' · ' + editionDate.format(new Date(item.createdAt)), item.id)).reverse());
         revisionsSelect.value = revision.id;
       }
-      renderReport(state, revision);
+      renderReport(state, plan, revision);
       form.hidden = !canEdit;
       if (!canEdit) return;
       if (editorWeek !== selected || editorRevision !== latest?.id) {
@@ -209,10 +303,10 @@
       const collapsed = state.preferences?.collapsedHint === true;
       hintButton.setAttribute('aria-expanded', String(!collapsed));
       hintBody.hidden = collapsed;
-      hintBody.replaceChildren(el('p', 'Тренировки · ' + counts(result.sessions)));
+      hintBody.replaceChildren(el('p', 'Предварительно, с черновиком'), el('p', 'Тренировки · ' + counts(result.sessions)));
       for (const goal of result.goals) {
         const def = lookup.get(goal.exerciseId);
-        if (!goal.blocks.includes(block) && def?.sectionId !== block) continue;
+        if (goal.block ? goal.block !== block : !goal.blocks.includes(block) && def?.sectionId !== block) continue;
         const text = (def?.name ?? goal.exerciseId) + ' · ' + metrics[goal.metric].toLocaleLowerCase('ru') +
           ' · ' + counts(goal, goal.metric);
         hintBody.append(el('p', text));
@@ -235,16 +329,19 @@
     form.onsubmit = async event => {
       event.preventDefault();
       if (saving || !read().available || form.hidden) return;
-      const rows = [...goalList.children], goals = rows.map(values);
+      const rows = [...goalList.children];
+      let goals;
+      try { goals = rows.map(values); } catch (error) { message.textContent = error.message; return; }
       const seen = new Set();
       for (const [index, goal] of goals.entries()) {
-        if (seen.has(goal.exerciseId)) {
+        const key = JSON.stringify([goal.exerciseId, goal.block, goal.mode]);
+        if (seen.has(key)) {
           const field = rows[index].goal.exercise;
           field.setCustomValidity('Для упражнения уже есть цель.');
           field.reportValidity();
           return;
         }
-        seen.add(goal.exerciseId);
+        seen.add(key);
       }
       saving = confirmBtn.disabled = true;
       message.textContent = '';

@@ -1,4 +1,5 @@
 'use strict';
+const { waitForAsync } = require('./storage-wait.cjs');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
@@ -40,7 +41,7 @@ async function main() {
     await ctx.addInitScript(() => {
       globalThis.timerClock = { mono: 0, wall: Date.parse('2026-12-04T10:00:00Z') };
       Date.now = () => timerClock.wall;
-      Object.defineProperty(performance, 'now', { value: () => timerClock.mono });
+      Object.defineProperty(performance, 'now', { configurable: true, value: () => timerClock.mono });
       Object.defineProperty(document, 'hidden', { value: false, configurable: true });
     });
     ctx.on('page', page => {
@@ -227,8 +228,9 @@ async function main() {
       timerClock.wall += 1800000;
       window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     });
-    await returning.waitForFunction(async () => (await Hybrid.db.read()).draft.runningRuns[0].status === 'recoveryRequired');
+    await waitForAsync(returning, async () => (await Hybrid.db.read()).draft?.runningRuns?.[0]?.status === 'recoveryRequired');
     let restored = await read(returning);
+    assert.equal(restored.draft.runningRuns[0].status, 'recoveryRequired');
     assert.equal(restored.draft.lifecycle.elapsedMs, 1000);
     assert.equal(restored.draft.runningRuns[0].segments[0].durationMs, 1000);
     assert.equal(await returning.evaluate(() => Hybrid.running.read().view.calculated.distanceM), 2);
@@ -241,8 +243,9 @@ async function main() {
       timerClock.wall += 1800000;
       window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     });
-    await returning.waitForFunction(async () => (await Hybrid.db.read()).draft.runningRuns[0].status === 'recoveryRequired');
+    await waitForAsync(returning, async () => (await Hybrid.db.read()).draft?.runningRuns?.[0]?.status === 'recoveryRequired');
     restored = await read(returning);
+    assert.equal(restored.draft.runningRuns[0].status, 'recoveryRequired');
     assert.equal(restored.draft.lifecycle.elapsedMs, 1000);
     assert.equal(restored.draft.runningRuns[0].segments.length, 1);
     assert.equal(await returning.evaluate(() => Hybrid.running.read().view.calculated.distanceM), 2);

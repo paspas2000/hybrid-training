@@ -1,3 +1,4 @@
+const { waitForAsync } = require('./storage-wait.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const http = require('node:http');
@@ -49,7 +50,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
    await item.click();
   };
   const expectRecords = async (block, id, count) => {
-   const result = await page.waitForFunction(async ({block, id, count}) => {
+   const result = await waitForAsync(page, async ({block, id, count}) => {
     const { draft } = await Hybrid.db.read();
     const item = draft?.sections.find(s => s.id === block)?.exercises.find(e => e.exerciseId === id);
     const actual = item?.records.filter(Hybrid.model.isActual);
@@ -126,7 +127,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   const editor = await openRecord(page);
   await editor.locator('[data-field=reps]').fill('5');
   await editor.locator('#record-save').click();
-  await page.waitForFunction(async () => Number((await Hybrid.db.read()).draft.sections[1].exercises[0].records[0].reps) === 5);
+  await waitForAsync(page, async () => Number((await Hybrid.db.read()).draft.sections[1].exercises[0].records[0].reps) === 5);
   await holdDraftWrite();
   await page.locator('#compact-undo').click();
   await writePending();
@@ -198,10 +199,10 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   assert.doesNotMatch(await page.locator('.log-table').last().textContent(), /2 ×/);
 
   await page.locator('#finish-block').click();
-  await page.waitForFunction(async () => !(await Hybrid.db.read()).draft.lifecycle.activeBlock);
+  await waitForAsync(page, async () => !(await Hybrid.db.read()).draft.lifecycle.activeBlock);
   await open('lower');
   await page.locator('#timer-toggle').click();
-  await page.waitForFunction(async () => (await Hybrid.db.read()).draft.lifecycle.activeBlock === 'lower');
+  await waitForAsync(page, async () => (await Hybrid.db.read()).draft.lifecycle.activeBlock === 'lower');
   assert.equal(await field('weightKg').inputValue(), '67.5');
   for (const width of [320, 390, 1050]) {
    await page.setViewportSize({ width, height: 844 });
@@ -213,7 +214,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
    }), 'viewport ' + width);
   }
   await page.locator('#finish-block').click();
-  await page.waitForFunction(async () => !(await Hybrid.db.read()).draft.lifecycle.activeBlock);
+  await waitForAsync(page, async () => !(await Hybrid.db.read()).draft.lifecycle.activeBlock);
   await page.evaluate(async () => {
    const { draft } = await Hybrid.db.read();
    const squat = draft.sections.find(s => s.id === 'lower').exercises.find(e => e.exerciseId === 'front-squat');
@@ -314,12 +315,12 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await page.getByLabel('Настройки таймера').click();
   await page.locator('#manual-time').fill('0:30');
   await page.locator('#manual-time').blur();
-  await page.waitForFunction(async () => (await Hybrid.db.read()).draft.sectionTiming.lower?.elapsedSec === 30);
+  await waitForAsync(page, async () => (await Hybrid.db.read()).draft.sectionTiming.lower?.elapsedSec === 30);
   assert(await confirmRound.isDisabled());
   assert.equal((await db()).draft.lifecycle, undefined);
   await beginEntry(page);
   await confirmRound.click();
-  await page.waitForFunction(async () => !(await Hybrid.db.read()).draft.sections.find(s => s.id === 'lower')
+  await waitForAsync(page, async () => !(await Hybrid.db.read()).draft.sections.find(s => s.id === 'lower')
    .exercises.find(e => e.id === 'planned').records[0].pending);
 
   await page.locator('#compact-exercise').selectOption('squat');
@@ -375,7 +376,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await field('weightKg').fill('43');
   await releaseWrite();
   await page.getByText('Запись удалена.', { exact: false }).waitFor();
-  await page.waitForFunction(async () => (await Hybrid.db.read()).draft.sections.find(s => s.id === 'lower')
+  await waitForAsync(page, async () => (await Hybrid.db.read()).draft.sections.find(s => s.id === 'lower')
    .exercises.find(e => e.id === 'alternate').records[0].weightKg == 42);
   assert.equal(await page.locator('#compact-exercise').inputValue(), 'alternate');
   assert.equal(await field('weightKg').inputValue(), '43');

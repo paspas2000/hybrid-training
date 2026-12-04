@@ -2,11 +2,11 @@
 
 (() => {
  const { sections, model } = Hybrid;
- const { historyBlockId, historyFacts, onlyUnconfirmedTiming } = Hybrid.historyFacts;
+ const { historyFacts, onlyUnconfirmedTiming } = Hybrid.historyFacts;
 
- function create(view, { getHistory, getSortedHistory, getProfiles, getWeekly, el, fmt, dateLabel, plural, basisNames, blockId, matches }) {
+ function create(view, { getHistory, getSortedHistory, getProfiles, getWeekly, el, fmt, dateLabel, plural, blockId }) {
   const $ = selector => view.querySelector(selector);
-  let statsPeriod = 'month', statsBlock = 'skill', statsExerciseId = '';
+  let statsPeriod = 'rolling28', statsBlock = 'skill';
   let activityCells = [];
   let selectedWeek = Hybrid.weeklyPlan.weekStart();
   const chartInteractions = new WeakMap();
@@ -18,15 +18,6 @@
    return node;
   }
 
-  const metricNames={
-   successfulWeightKgMax:'Успешный вес',distanceMMax:'Максимальная дистанция',
-   successfulAttempts:'Удачные подходы',failedAttempts:'Неудачные подходы',totalAttempts:'Все попытки',
-   attemptOutcomes:'Удачные и неудачные',successRate:'Успешность',setsCount:'Подходы',
-   weightKgMax:'Максимальный вес',addedWeightKgMax:'Максимальный дополнительный вес',
-   repsSum:'Повторения',repsMax:'Максимум повторений в подходе',repsMin:'Минимум повторений в подходе',
-   carryVolume:'Объём переносов',durationSecSum:'Продолжительность',distanceMSum:'Дистанция',
-   roundsSum:'Круги',volume:'Силовой объём',pace:'Темп',speed:'Средняя скорость'
-  };
 
   const blockColors=Object.fromEntries(sections.map(section=>[section.id,'var(--'+section.number.toLowerCase()+'-main)']));
   const chartsSeen=new WeakSet();
@@ -60,6 +51,17 @@
    const dates=[...new Set(points.map(point=>point.date))].sort();
    const x=i=>pad+(dates.length===1?plotWidth/2:
     (Date.parse(dates[i])-Date.parse(dates[0]))/(Date.parse(dates.at(-1))-Date.parse(dates[0]))*plotWidth);
+   const offsets=new Map();
+   if(lab){
+    const sameDay=new Map();
+    for(const point of points)if(isPoint(point)){
+     if(!sameDay.has(point.date))sameDay.set(point.date,[]);
+     sameDay.get(point.date).push(point);
+    }
+    for(const group of sameDay.values())if(group.length>1)group.forEach((point,index)=>
+     offsets.set(point,(index/(group.length-1)-.5)*Math.min(16,group.length*5)));
+   }
+   const pointX=point=>x(dates.indexOf(point.date))+(offsets.get(point)??0);
    const y=value=>bottom-(value-min)/(ceiling-min)*(bottom-top);
    svg.setAttribute('viewBox','0 0 '+W+' '+H);
    if(!chartsSeen.has(root)&&(!lab||!root.closest('[hidden]'))){
@@ -78,7 +80,7 @@
     add('line',{x1:pad,x2:W-right,y1:yy,y2:yy,stroke:'var(--line)'});
     add('text',{x:pad-7,y:yy+4,'text-anchor':'end','font-size':13,fill:'var(--muted)'}).textContent=axisLabel(value);
    }
-   const shade=lab&&type==='line'&&series.length===1&&min===0;
+   const shade=lab&&type==='line'&&series.length===1&&series[0].connect!==false&&min===0;
    if(shade){
     const definitions=add('defs',{});
     const gradient=add('linearGradient',{id:'lab-chart-fill',x1:'0%',x2:'0%',y1:'0%',y2:'100%'});
@@ -88,6 +90,7 @@
     }
    }
    if(type==='line')for(const item of series){
+    if(item.connect===false)continue;
     let segment=[];
     const flush=()=>{
      if(segment.length>1){
@@ -99,7 +102,7 @@
      segment=[];
     };
     for(const point of item.points){
-     if(isPoint(point))segment.push([x(dates.indexOf(point.date)),y(point.value)]);
+     if(isPoint(point))segment.push([pointX(point),y(point.value)]);
      else flush();
     }
     flush();
@@ -109,8 +112,8 @@
    const markers=[];
    for(const item of series)for(const point of item.points){
     if(!isPoint(point))continue;
-    const xx=x(dates.indexOf(point.date)),yy=y(point.value);
-    const width=Math.min(38,plotWidth/dates.length*.6);
+    const xx=pointX(point),yy=y(point.value);
+    const width=offsets.has(point)?Math.min(5,plotWidth/dates.length*.6):Math.min(38,plotWidth/dates.length*.6);
     const marker=type==='bar'
      ?add('rect',{x:xx-width/2,y:yy,width,height:Math.max(1,bottom-yy),fill:item.color,rx:3})
      :add('circle',{cx:xx,cy:yy,r:4.5,fill:item.color});
@@ -118,6 +121,8 @@
     marker.setAttribute('role','button');
     marker.setAttribute('tabindex','-1');
     marker.dataset.date=point.date;
+    if(point.workoutId!=null)marker.dataset.workoutId=point.workoutId;
+    if(point.sourceId!=null)marker.dataset.sourceId=point.sourceId;
     const title=document.createElementNS(ns,'title');
     title.textContent=item.title+' · '+point.date+': '+(point.detail||fmt(point.value));
     marker.append(title);
@@ -166,12 +171,16 @@
    const comparison=el('p','Прошлая неделя · '+previous.sessions.fact+' тренировок'+(previous.totalSeconds==null?'':' · '+model.formatDuration(previous.totalSeconds)),'chart-caption');root.append(comparison);
    const bars=el('div','','analytics-bars');const max=Math.max(0,...week.blocks.map(item=>item.seconds||0));
    for(const block of week.blocks){const row=el('div','','analytics-bar');row.style.setProperty('--block-color',blockColors[block.id]||'var(--accent)');const label=el('div');label.append(el('span',block.title),el('strong',block.seconds==null?'—':model.formatDuration(block.seconds)));const track=el('div','','analytics-bar-track'),fill=el('div','','analytics-bar-fill');fill.style.width=(max&&block.seconds!=null?block.seconds/max*100:0)+'%';track.append(fill);row.append(label,track);bars.append(row)}root.append(bars);
-   if(week.goals.length){const goals=el('div','','analytics-goals');goals.append(el('h3','Цели недели'));for(const goal of week.goals){const profile=getProfiles().find(item=>item.id===goal.exerciseId);const row=el('div','','analytics-goal');const goalDisplay=value=>display(value==null?null:goal.metric==='activeMs'?value/60000:value);row.append(el('strong',profile?.name||goal.exerciseId),el('span',(Hybrid.weeklyPlan.metrics[goal.metric]||goal.metric)+' · план '+goalDisplay(goal.target)+' · факт '+goalDisplay(goal.fact)+' · отклонение '+(goal.delta>0?'+':'')+goalDisplay(goal.delta)+' · '+(goal.percent==null?'—':fmt(goal.percent)+'%')));if(goal.reference?.thresholdWeightKg)row.append(el('small','Порог 21/80 · '+fmt(goal.reference.thresholdWeightKg)+' кг'));goals.append(row)}root.append(goals)}
+   if(week.goals.length){const goals=el('div','','analytics-goals');goals.append(el('h3','Выполнение плана'));for(const goal of week.goals){const profile=getProfiles().find(item=>item.id===goal.exerciseId);const row=el('div','','analytics-goal');const goalDisplay=value=>display(value==null?null:goal.metric==='activeMs'?value/60000:value);row.append(el('strong',profile?.name||goal.exerciseId),el('span',(Hybrid.weeklyPlan.metrics[goal.metric]||goal.metric)+' · план '+goalDisplay(goal.target)+' · факт '+goalDisplay(goal.fact)+' · отклонение '+(goal.delta>0?'+':'')+goalDisplay(goal.delta)+' · '+(goal.percent==null?'—':fmt(goal.percent)+'%')));if(goal.onTarget)row.append(el('small',(goal.block==='anaerobic'?'По протоколу':'На цели и выше')+' · '+goalDisplay(goal.onTarget.fact)+' / '+goalDisplay(goal.target)+' · '+fmt(goal.onTarget.percent)+'%'));goals.append(row)}root.append(goals)}
   }
-  $('#analytics-prev').addEventListener('click',()=>{selectedWeek=Hybrid.weeklyPlan.shiftDay(selectedWeek,-7);renderWeek()});
-  $('#analytics-next').addEventListener('click',()=>{selectedWeek=Hybrid.weeklyPlan.shiftDay(selectedWeek,7);renderWeek()});
+  $('#analytics-prev').addEventListener('click',()=>{selectedWeek=Hybrid.weeklyPlan.shiftDay(selectedWeek,-7);renderWeek();if(statsPeriod==='week')renderExerciseStats()});
+  $('#analytics-next').addEventListener('click',()=>{selectedWeek=Hybrid.weeklyPlan.shiftDay(selectedWeek,7);renderWeek();if(statsPeriod==='week')renderExerciseStats()});
   function render(){
    const history=getHistory();
+   const progressWorkout=$('#progress-workout'), selectedWorkout=progressWorkout.value;
+   progressWorkout.replaceChildren(new Option('Все тренировки периода',''));
+   for(const workout of getSortedHistory())progressWorkout.add(new Option(dateLabel(workout.date)+' · '+new Date(workout.completedAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),workout.id));
+   progressWorkout.value=history.some(workout=>workout.id===selectedWorkout)?selectedWorkout:'';
    renderWeek();
    renderExerciseFrequency();
    renderMovementPatterns();
@@ -227,13 +236,6 @@
   function scrollActivityToToday(){
    const scroll=$('#activity-grid').parentElement;
    scroll.scrollLeft=scroll.scrollWidth;
-  }
-  function exerciseStatsHistory(){
-   const history=getHistory();
-   if(!statsBlock)return history;
-   return history.map(workout=>({...workout,sections:workout.sections.map(section=>({
-    ...section,exercises:section.exercises.filter(exercise=>historyBlockId(workout,section.id,exercise)===statsBlock)
-   }))}));
   }
   function renderStatsPicker(){
    const select=$('#stats-exercise'),previous=select.value;
@@ -297,149 +299,95 @@
     root.append(group);
    }
   }
-  function renderExerciseComparison(id,rows,key,block){
-   const root=$('#exercise-comparison');
-   root.replaceChildren();
-   if(!id||!rows.length)return;
-   const setText=set=>{
-    const reps=fmt(set.reps)+' повт.';
-    if(set.weighted)return fmt(set.weight)+' кг × '+reps;
-    return set.weight?'+'+fmt(set.weight)+' кг × '+reps:reps+' со своим весом';
-   };
-   function show(points,describe,compare){
-    const first=points[0],last=points.at(-1);
-    if(!first)return;
-    if(first!==last)root.append(el('p',dateLabel(first.date)+' · '+describe(first)));
-    root.append(el('p',dateLabel(last.date)+' · '+describe(last)));
-    if(first===last||!compare)return;
-    const delta=compare(first,last);
-    const labels={1:'Результат вырос',0:'Результат без изменений','-1':'Результат снизился'};
-    if(delta!==null)root.prepend(el('strong',labels[delta]));
-   }
-   const sets=rows.filter(row=>row.set);
-   if(sets.length){
-    show(sets,row=>setText(row.set)+[row.set.variant,row.set.label].filter(Boolean).map(text=>' · '+text).join(''),
-     (first,last)=>Hybrid.simpleStats.compareSets(first.set,last.set));
-   }else if(id==='run'){
-    show(rows.filter(row=>row.run),row=>fmt(row.run.meters/1000)+' км · '+model.formatDuration(row.run.seconds)+' · '+metricDisplay('pace',row.metrics.pace,true));
-   }else if(Hybrid.attemptExerciseIds.includes(id)){
-    show(rows.filter(row=>row.metrics.totalAttempts),row=>{
-     const max=row.metrics.weightKgMax;
-     return (max===undefined?'':fmt(max)+' кг · ')+row.metrics.successfulAttempts+'/'+row.metrics.totalAttempts+' удачных';
-    });
-   }else if(id==='farmer'||id==='suitcase-carry'){
-    const carries=rows.filter(row=>row.carry);
-    if(carries.length)show(carries,row=>fmt(row.carry.weightKg)+' кг · '+fmt(row.carry.distanceM)+' м · '+Hybrid.recording.basisLabel(row.carry._basis));
-    else if(key)show(rows.filter(row=>row.metrics[key]!=null),row=>metricNames[key]+' · '+metricDisplay(key,row.metrics[key],true,block));
-   }else if(key&&key!=='attemptOutcomes'){
-    show(rows.filter(row=>row.metrics[key]!=null),row=>metricNames[key]+' · '+metricDisplay(key,row.metrics[key],true,block));
-   }
-  }
   function renderExerciseOptions(){
    const exercise=$('#stats-exercise');
    $('#lab-exercise-name').textContent=exercise.selectedOptions[0]?.textContent||'Выбери упражнение';
-   const id=exercise.value,variants=new Set(),bases=new Set(),weights=new Set();
-   const scoped=exerciseStatsHistory();
-   for(const w of scoped){
-    if(w.date>model.today())continue;
-    for(const e of matches(w,id)){
-     const records=e.records.filter(model.isActual);
-     if(!records.length)continue;
-     variants.add(e.variant||'');
-     for(const r of records)if(r.weightKg!=null&&r.weightKg!==''){
-      bases.add(Hybrid.recording.key(e,r));
-      if(id==='farmer')weights.add(Number(r.weightKg));
-     }
-    }
-   }
-   for(const [selector,values,label] of [['#stats-variant',variants,'Все варианты'],['#stats-basis',bases,'Все способы веса']]){
-    const select=$(selector),old=select.value,all=new Option(label,'all');
-    all.disabled=values.size>1;
-    select.replaceChildren(all);
-    const list=[...values].sort();
-    for(const v of list)select.add(new Option(selector==='#stats-basis'?Hybrid.recording.basisLabel(v):v||'Без отметки',v));
-    select.value=values.size>1?(old!=='all'&&values.has(old)?old:list[0]):'all';
-    select.parentElement.hidden=true;
-   }
-   const weight=$('#stats-weight'),previous=weight.value;
-   weight.replaceChildren(new Option('Любой вес','all'));
-   [...weights].sort((a,b)=>a-b).forEach(value=>weight.add(new Option(fmt(value)+' кг',String(value))));
-   weight.value=[...weight.options].some(option=>option.value===previous)?previous:'all';
-   $('#stats-weight-label').hidden=true;
    renderExerciseStats();
   }
-  const statsUnits={
-   weightKgMax:'кг',successfulWeightKgMax:'кг',addedWeightKgMax:'кг',
-   repsSum:'повт.',repsMax:'повт.',repsMin:'повт.',distanceMMax:'м',speed:'км/ч',
-   volume:'кг·повт.',carryVolume:'кг·м',setsCount:'подх.',successRate:'%'
-  };
-  const dailyExtremes=new Set(['weightKgMax','successfulWeightKgMax','addedWeightKgMax','distanceMMax','repsMax','repsMin']);
-  const adaptiveMetrics=new Set([...dailyExtremes,'pace','speed','durationSecSum']);
-  const countMetrics=new Set(['repsSum','repsMax','repsMin','setsCount','roundsSum','successfulAttempts','failedAttempts','totalAttempts']);
-  function metricPlotValue(key,value,block){
-   if(value==null)return null;
-   if(key==='pace')return value*60;
-   if(block==='endurance'&&(key==='distanceMSum'||key==='distanceMMax'))return value/1000;
-   return value;
+  function progressOptions() {
+   const workoutId=$('#progress-workout').value;
+   return {block:statsBlock, workoutId, period:workoutId?'workout':statsPeriod==='week'?'calendarWeek':statsPeriod,
+    weekStart:selectedWeek,references:getWeekly().references||[]};
   }
-  function metricUnit(key,block){
-   if(key==='pace')return 'мин/км';
-   if(key==='distanceMSum'||key==='distanceMMax')return block==='endurance'?'км':'м';
-   return statsUnits[key]||'';
-  }
-  function metricDisplay(key,value,precise=false,block){
-   if(key==='durationSecSum')return model.formatDuration(value);
-   if(key==='pace')return model.formatDuration(Math.round(value*60))+' мин/км';
-   const display=metricPlotValue(key,value,block);
-   const unit=metricUnit(key,block);
-   const number=precise?display.toLocaleString('ru-RU',{maximumFractionDigits:20}):fmt(display);
-   return number+(unit?' '+unit:'');
-  }
-  function metricChange(key,rows,last,block,basis){
-   const comparable=row=>{
-    const value=row.metrics[key];
-    if(value==null)return false;
-    if(key==='pace'||key==='speed')return Boolean(row.run);
-    if(key==='durationSecSum'&&block==='endurance'){
-     return Boolean(row.run&&last.run&&row.run.meters===last.run.meters&&row.run.seconds===value);
+  function renderBlockOverview() {
+   const root=$('#progress-block-results');
+   root.replaceChildren();
+   if(!$('#progress-block-overview').open)return;
+   const history=getHistory(), base=progressOptions(), rows=Hybrid.analytics.blockOverview(history,base);
+   const names=new Map(Hybrid.analytics.exerciseOptions(history,statsBlock).map(item=>[item.id,item.name]));
+   if(!rows.length)root.append(el('p','За период нет записей этого блока.','chart-caption'));
+   for(const row of rows) {
+    const item=el('details','','progress-overview-exercise');
+    item.append(el('summary',names.get(row.exerciseId)||row.exerciseId));
+    if(!row.series.length)item.append(el('p','Для основного показателя нет измерений.','chart-caption'));
+    for(const series of row.series) {
+     const unit=row.metric.unit==='мс'?'мин':row.metric.unit;
+     const last=series.last==null?'—':fmt(row.metric.unit==='мс'?series.last/60000:series.last);
+     item.append(el('p',row.metric.label+' · '+series.label+' · последний замер '+last+' '+unit+
+       ' · наблюдений: '+series.observations,'chart-caption'));
     }
-    if(key==='weightKgMax'&&block==='skill')return basis;
-    if(key==='weightKgMax'&&block==='capacity')return basis&&row.carry?._basis===basis;
-    if(key==='weightKgMax'||key==='addedWeightKgMax'){
-     return Boolean(last.set&&row.set&&row.set.weighted===last.set.weighted&&
-      row.set.weight===value&&row.set.context===last.set.context&&
-      (key==='addedWeightKgMax'?!row.set.weighted:basis&&row.set.weighted));
-    }
-    return false;
-   };
-   if(!comparable(last))return '';
-   const first=rows.find(comparable);
-   if(!first||first===last)return '';
-   const difference=last.metrics[key]-first.metrics[key];
-   if(difference===0)return 'Без изменений к первому замеру';
-   const displayResolution=key==='pace'?1/60:key==='durationSecSum'?0.001:0.01;
-   if(Math.abs(difference)<displayResolution/2)return '';
-   return (difference<0?'−':'+')+metricDisplay(key,Math.abs(difference),false,block)+' к первому замеру';
+    root.append(item);
+   }
   }
   function renderExerciseStats(){
    const id=$('#stats-exercise').value,root=$('#stats-graph'),metric=$('#stats-metric'),protocol=$('#stats-protocol');
-   const base={block:statsBlock,exerciseId:id,period:statsPeriod,references:getWeekly().references||[]};
-   let result=Hybrid.analytics.progress(getHistory(),{...base,metric:metric.value,protocol:protocol.value});
+   const all=$('#stats-all-series');
+   const base={...progressOptions(),exerciseId:id};
    const oldMetric=metric.value,oldProtocol=protocol.value;
+   const result=Hybrid.analytics.progress(getHistory(),{...base,metric:oldMetric,protocol:oldProtocol,allSeries:all.checked});
    protocol.replaceChildren();for(const item of result.protocols)protocol.add(new Option(item.label,item.key));
-   protocol.value=result.protocol||oldProtocol;
+   protocol.value=result.protocol??'';
    protocol.parentElement.hidden=!result.protocols.length;
-   metric.replaceChildren();for(const item of result.metrics)metric.add(new Option(item.label,item.id));
-   metric.value=[...metric.options].some(option=>option.value===oldMetric)?oldMetric:(metric.options[0]?.value||'');
-   if(metric.value!==oldMetric || protocol.value!==oldProtocol)result=Hybrid.analytics.progress(getHistory(),{...base,metric:metric.value,protocol:protocol.value});
+   protocol.disabled=all.checked&&result.protocols.length>1;
+   $('#stats-all-series-label').hidden=result.protocols.length<2;
+   metric.replaceChildren();
+   for(const [kind,label] of [['result','Результаты'],['load','Нагрузка']]){
+    const group=document.createElement('optgroup');group.label=label;
+    for(const item of result.metrics.filter(item=>item.kind===kind))group.append(new Option(item.label,item.id));
+    if(group.children.length)metric.append(group);
+   }
+   metric.value=result.metric??'';
    metric.disabled=!metric.value;$('#lab-metric-name').textContent=metric.selectedOptions[0]?.textContent||'Нет данных';view.dataset.section=statsBlock;
-   $('#exercise-context').hidden=true;$('#exercise-key').hidden=true;$('#exercise-metrics').replaceChildren();$('#exercise-comparison').replaceChildren();
+   const context=$('#exercise-context');
+   context.hidden=!result.start||!result.end;
+   context.textContent=context.hidden?'':dateLabel(result.start)+(result.start===result.end?'':' — '+dateLabel(result.end));
+   $('#exercise-key').hidden=true;$('#exercise-metrics').replaceChildren();$('#exercise-comparison').replaceChildren();
+   renderBlockOverview();
    if(!id){root.replaceChildren(el('p','Выбери упражнение из истории.','chart-caption chart-empty'));return}
    const info=result.metrics.find(item=>item.id===metric.value),unit=info?.unit||'';
-   $('#exercise-unit').textContent='Значения отражают записанную работу и не являются оценкой физической формы.';
-   const scale=unit==='мс'?1/60000:1;
-   const label=unit==='мс'?'мин':unit;
-   chart(root,[{title:info?.label||'Результат',color:'var(--tile-main,var(--f-main))',unit:label,points:result.points.map(point=>({date:point.date,value:point.value==null?null:point.value*scale}))}],$('#chart-type').value,{lab:true,axisLabel:fmt});
+   const scale=unit==='мс'?1/60000:1,label=unit==='мс'?'мин':unit;
+   const multiple=all.checked&&result.allSeries.length>1;
+   const observed=multiple?result.allSeries.reduce((sum,series)=>sum+series.observations,0):result.observations;
+   const note=multiple?'Каждая серия показана отдельно.':result.reason;
+   const verified=statsBlock==='anaerobic'&&['activeMs','rounds'].includes(result.metric)
+    ? ' Время и завершённые фазы описывают выполнение протокола. Для оценки динамики нужен сопоставимый замер работы.' : '';
+   $('#exercise-unit').textContent=(result.load?'Нагрузка':'Результаты')+' · наблюдений: '+observed+(note?' · '+note:'')+verified;
+   const chartSeries=multiple?result.allSeries.map((series,index)=>({
+    title:series.label,color:Object.values(blockColors)[index%sections.length],points:series.points,
+    connect:!result.load&&series.comparable&&series.points.filter(point=>point.value!==null).length>1
+   })):[{title:info?.label||'Результат',color:'var(--tile-main,var(--f-main))',points:result.points,connect:result.comparable}];
+   chart(root,chartSeries.map(series=>({...series,unit:label,points:series.points.map(point=>({...point,
+    value:point.value==null?null:point.value*scale,
+    ...(point.successful!==undefined?{detail:fmt(point.value)+'% · '+point.successful+' успешных · '+point.failed+' неудачных'}:{})
+   }))})),$('#chart-type').value,{lab:true,axisLabel:fmt});
+   if(result.load && result.selectedSeries?.total != null && !multiple){
+    const total=result.selectedSeries;
+    $('#exercise-metrics').append(el('p',(total.missing?'Известный подытог':'Итого за выбранный период')+' · '+fmt(total.total*scale)+(label?' '+label:''),'chart-caption'));
+   }
+   if(result.metric==='distanceByWeight'){
+    const list=el('details','','progress-load-breakdown');
+    list.append(el('summary','Общая дистанция по весам'));
+    for(const series of result.protocols)list.append(el('p',series.label+' · '+(series.total===null?'—':fmt(series.total)+' м'),'chart-caption'));
+    $('#exercise-metrics').append(list);
+   }
+   if(result.unknownAttempts.length){
+    const list=el('details','','progress-unknown-attempts');
+    list.append(el('summary','Записи без исхода · '+result.unknownAttempts.length));
+    for(const item of result.unknownAttempts)list.append(el('p',dateLabel(item.date)+' · '+fmt(item.weight)+' кг','chart-caption'));
+    $('#exercise-metrics').append(list);
+   }
+   if(chartSeries.some(series=>series.points.some(point=>point.incomplete)))
+    $('#exercise-comparison').textContent='Часть измерений отсутствует. Показаны доступные наблюдения.';
   }
   function renderWorkoutStats(){
    const history=getHistory();
@@ -486,8 +434,9 @@
   const extendedPeriod = $('#exercise-period');
   function selectStatsPeriod(period) {
    statsPeriod = period;
+   $('#progress-workout').value='';
    for (const control of labPeriods) control.setAttribute('aria-pressed', String(control.dataset.labPeriod === period));
-   extendedPeriod.value = ['half', 'all'].includes(period) ? period : '';
+   extendedPeriod.value = ['month', 'half', 'all'].includes(period) ? period : '';
    renderExerciseStats();
   }
   for (const control of labPeriods) {
@@ -572,10 +521,13 @@
   }
   $('#stats-search').addEventListener('input', renderStatsPicker);
   $('#stats-exercise').addEventListener('change', renderExerciseOptions);
-  for (const selector of ['#stats-variant', '#stats-basis', '#stats-weight', '#stats-metric', '#stats-protocol', '#chart-type']) {
+  for (const selector of ['#stats-metric', '#stats-protocol', '#chart-type']) {
    $(selector).addEventListener('change', renderExerciseStats);
   }
   $('#stats-workout').addEventListener('change', renderWorkoutStats);
+  $('#progress-workout').addEventListener('change', renderExerciseStats);
+  $('#stats-all-series').addEventListener('change', renderExerciseStats);
+  $('#progress-block-overview').addEventListener('toggle', renderBlockOverview);
   $('#workout-period').addEventListener('change', renderWorkoutStats);
 
   return { render, showWorkoutTime };

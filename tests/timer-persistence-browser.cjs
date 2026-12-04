@@ -1,4 +1,5 @@
 'use strict';
+const { waitForAsync } = require('./storage-wait.cjs');
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -23,8 +24,8 @@ const server = http.createServer(async (req, res) => {
 
 const read = page => page.evaluate(() => Hybrid.db.read());
 const ready = page => page.waitForFunction(() => !document.querySelector('#workout-date').disabled);
-const readAfter = (page, revision) => page.waitForFunction(async rev => (await Hybrid.db.read()).revision > rev, revision);
-const state = (page, value) => page.waitForFunction(async expected =>
+const readAfter = (page, revision) => waitForAsync(page, async rev => (await Hybrid.db.read()).revision > rev, revision);
+const state = (page, value) => waitForAsync(page, async expected =>
   (await Hybrid.db.read()).draft?.lifecycle?.state === expected, value);
 const advance = (page, mono, wall = mono) => page.evaluate(([m, w]) => {
   timerClock.mono += m;
@@ -47,7 +48,7 @@ async function main() {
     await ctx.addInitScript(() => {
       window.timerClock = { mono: 0, wall: Date.parse('2026-12-03T10:00:00Z') };
       Date.now = () => timerClock.wall;
-      Object.defineProperty(performance, 'now', { value: () => timerClock.mono });
+      Object.defineProperty(performance, 'now', { configurable: true, value: () => timerClock.mono });
       Object.defineProperty(document, 'hidden', { value: false, configurable: true });
     });
     ctx.on('page', page => {
@@ -94,7 +95,7 @@ async function main() {
         await card.getByRole('button', { name: 'Редактировать' }).click();
         if (!await page.locator('#workout-note').isVisible()) await page.locator('.session-note summary').click();
         await page.locator('#workout-note').fill('Сохранённая правка');
-        await page.waitForFunction(async () => (await Hybrid.db.read()).editing?.workout.note === 'Сохранённая правка');
+        await waitForAsync(page, async () => (await Hybrid.db.read()).editing?.workout.note === 'Сохранённая правка');
         await page.reload();
         await ready(page);
         assert.equal(await page.locator('#workout-note').inputValue(), 'Сохранённая правка');
@@ -195,11 +196,11 @@ async function main() {
     assert.equal(await page.locator('#timer-value').textContent(), '0:14');
     await openBlock(page, 'lower');
     await page.locator('#timer-toggle').click();
-    await page.waitForFunction(async () => (await Hybrid.db.read()).draft.lifecycle.activeBlock === 'lower');
+    await waitForAsync(page, async () => (await Hybrid.db.read()).draft.lifecycle.activeBlock === 'lower');
     await advance(page, 6000);
     await openBlock(page, 'skill');
     await page.locator('#timer-toggle').click();
-    await page.waitForFunction(async () => (await Hybrid.db.read()).draft.lifecycle.activeBlock === 'skill');
+    await waitForAsync(page, async () => (await Hybrid.db.read()).draft.lifecycle.activeBlock === 'skill');
     const beforeCrash = await read(page);
     assert.equal(beforeCrash.draft.lifecycle.elapsedMs, 20000);
     assert.equal(beforeCrash.draft.sectionTiming.skill.elapsedSec, 14);
@@ -261,7 +262,7 @@ async function main() {
     await page.locator('#finish').click();
     await page.locator('#storage-error').waitFor();
     assert.deepEqual(await read(page), beforeRejectedSwitch);
-    await page.waitForFunction(async () => (await Hybrid.db.readConflicts()).length > 0);
+    await waitForAsync(page, async () => (await Hybrid.db.readConflicts()).length > 0);
     const archived = await page.evaluate(async () => (await Hybrid.db.readConflicts())[0].value);
     assert.equal(archived.settings.draft.lifecycle.sessionId, id);
     assert.equal(archived.kind, 'conflict');
@@ -290,7 +291,7 @@ async function main() {
     assert.equal((await read(page)).revision, finished.revision);
 
     // Recovery archives and final history survive a real full export and restore.
-    await page.waitForFunction(async () => (await Hybrid.db.readConflicts()).length === 2);
+    await waitForAsync(page, async () => (await Hybrid.db.readConflicts()).length === 2);
     await page.locator('[data-view=data]').click();
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#export').click()]);
     const backup = JSON.parse(await fs.readFile(await download.path(), 'utf8'));

@@ -135,3 +135,66 @@ assertFacts(incomplete, [], 125.5, [['anaerobic', 30], ['endurance', 60]]);
 assert.equal(historyFacts(incomplete).totalIncomplete, true);
 assertFacts({ ...incomplete, lifecycle: { ...incomplete.lifecycle, elapsedMs: 0 } }, [], null,
   [['anaerobic', 30], ['endurance', 60]]);
+
+const { trainingFacts, intervalMeasurementId } = context.Hybrid.historyFacts;
+const carryProfile = context.Hybrid.recording.defaults.farmer;
+const sample = { id: 'w1', date, sections: [
+  section('lower', exercise('s', 'squat', [
+    { id: 's1', weightKg: 80, reps: 5, sets: 3 }, { id: 's2', weightKg: 80, reps: 4 }
+  ])),
+  section('capacity', { ...exercise('d', 'farmer', [
+    { id: 'd1', weightKg: 24, distanceM: 20, sets: 3 }, { id: 'd2', weightKg: 24 },
+    { id: 'd3', weightKg: 24, distanceM: 0 }
+  ]), recording: carryProfile }),
+  section('skill', exercise('a', 'barbell-snatch', [
+    { id: 'a1', weightKg: 80, attempts: { successful: 1, failed: 1 } },
+    { id: 'a2', weightKg: 90 }
+  ]), exercise('m', context.Hybrid.muscleUpId, [
+    { id: 'm1', reps: 3, sets: 2, bodyweightMode: 'self' },
+    { id: 'm2', reps: 1, bodyweightMode: 'weighted', addedWeightKg: 10 }
+  ])),
+  section('anaerobic', exercise('e', 'burpee', [
+    { id: intervalMeasurementId('e1', '0', 'record'), durationSec: 8, rounds: 1, reps: 4 },
+    { id: 'manual', durationSec: 8 }
+  ]))
+], intervalRuns: [
+  { id: 'e1', phases: [{ id: '0', kind: 'work', exerciseId: 'burpee', durationMs: 10000 }],
+    results: [{ phaseId: '0', status: 'interrupted', durationMs: 8000 }] },
+  { id: 'e2', phases: [{ id: '0', kind: 'work', exerciseId: 'burpee', durationMs: 10000, weightKg: 12 }],
+    results: [{ phaseId: '0', status: 'completed', durationMs: 10000 }] }
+], runningRuns: [
+  { id: 'f1', segments: [{ durationMs: 36000, speedKmh: 10 }], corrections: { distanceM: 250 }},
+  { id: 'f2', segments: [{ durationMs: 36000, speedKmh: 10 }], corrections: { distanceM: 0, activeMs: 18000 }}
+] };
+const original = JSON.stringify(sample);
+const facts = [...trainingFacts(sample)];
+const fact = id => facts.find(value => value.sourceId === id);
+assert.equal(fact('s1').values.reps + fact('s2').values.reps, 19);
+assert.equal(Math.max(fact('s1').reps, fact('s2').reps), 5);
+assert.equal(fact('d1').distance, 20);
+assert.equal(fact('d1').values.distanceM, 60);
+assert.equal(fact('d2').values.distanceM, null);
+assert.equal(fact('d3').values.distanceM, 0);
+assert.deepEqual({ ...fact('a1').outcome }, { successful: 1, failed: 1 });
+assert.equal(fact('a2').values.successfulAttempts, null);
+assert.equal(fact('m1').values.successfulAttempts, 6);
+assert.equal(fact('m2').rawWeight, 10);
+const intervalFacts = facts.filter(value => value.source === 'interval');
+assert.equal(intervalFacts[0].values.activeMs, 8000);
+assert.equal(intervalFacts[0].values.rounds, 0);
+assert.notEqual(intervalFacts[0].protocol, intervalFacts[1].protocol);
+const linked = fact(intervalMeasurementId('e1', '0', 'record'));
+assert.equal(linked.linked, intervalFacts[0]);
+assert.equal(linked.values.activeMs, undefined);
+assert.equal(linked.values.rounds, undefined);
+assert.equal(linked.values.reps, 4);
+assert.equal(fact('manual').values.activeMs, 8000);
+assert.equal(fact('f1').values.distanceM, 250);
+assert.equal(fact('f1').speed, 25);
+assert.equal(fact('f2').values.distanceM, 0);
+assert.equal(fact('f2').values.activeMs, 18000);
+assert.equal(fact('f2').speed, 0);
+assert.equal([...trainingFacts({ ...sample, id: 'w2' })][0].workoutId, 'w2');
+assert.equal(JSON.stringify([...trainingFacts(sample)]), JSON.stringify(facts));
+assert.equal(JSON.stringify(sample), original);
+console.log('PASS: canonical A–F facts, source identity, corrected measurements, explicit links, missing data and immutability.');

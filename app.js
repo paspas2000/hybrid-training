@@ -168,8 +168,8 @@ function showStorageFailure(e){
    let data=await db.read();
    if(!editableSnapshot(data))return;
    if(data.editing){
-    const session=validateEditing(data.editing),rawBase=data.history.find(w=>w.id===session.workoutId);
-    const base=rawBase?model.validate(rawBase,true):null;
+    const session=validateEditing(data.editing, model.validateStored),rawBase=data.history.find(w=>w.id===session.workoutId);
+    const base=rawBase?model.validateStored(rawBase,true):null;
     if(JSON.stringify(base)!==JSON.stringify(session.base)){
      const exportedAt=new Date().toISOString();
      const preserved=conflictBackup({history:clone(data.history),draft:clone(data.draft||model.empty()),
@@ -233,6 +233,8 @@ async function storeWeekly(change){
  const owner=ready;
  weeklyPending=change;
  try{
+  const protocol=fullBackup.planProtocol(change);
+  if(protocol)await requireProtocolRecovery(protocol);
   await db.weekly(change);
   if(owner!==ready)return false;
   weeklyData={...weeklyData,...change};
@@ -240,7 +242,7 @@ async function storeWeekly(change){
   weeklyView.renderHint(currentBlock);
   return true;
  }catch(error){
-  if(owner===ready)storageError(error);
+  if(owner===ready&&error.code!=='PROTOCOL_RECOVERY_UNAVAILABLE')storageError(error);
   throw error;
  }finally{weeklyPending=undefined}
 }
@@ -299,7 +301,7 @@ async function restoreBackupDraft(source,fromHistory=false){if(!ready||busy||wri
   await enqueue(async()=>{if(protocol)await db.enableProtocol(protocol);await db.restoreDraft(next,uid(),archive)});
   draft=next;loadDraftTimer();$('#import-preview').hidden=true;renderToday();switchView('today');storageOK();toast('Черновик восстановлен. Предыдущий сохранён отдельной копией.');await renderConflictCopies()
  }catch(error){if(error.code==='PROTOCOL_RECOVERY_UNAVAILABLE')toast(error.message);else storageError(error)}finally{setBusy(false)}}
-function applyLoadedData(data){const nextWeekly=weeklyStorage.settings(data),nextHistory=data.history.map(w=>model.validate(w,true)),nextDraft=data.draft?model.validate(data.draft,false,true):model.empty(),nextCatalog=(data.catalog??[]).map(validateDefinition),nextTemplates=(data.templates??[]).map(model.template);let session;if(nextDraft.lifecycle?.timerVersion===1&&nextHistory.some(workout=>workout.id===nextDraft.lifecycle.sessionId))throw Error('Черновик уже присутствует в истории.');if(data.editing){session=validateEditing(data.editing);const base=nextHistory.find(w=>w.id===session.workoutId);if(JSON.stringify(base)!==JSON.stringify(session.base))throw Error('Конфликт сохранённой правки истории.')}weeklyData=nextWeekly;history=nextHistory;draft=session?session.workout:nextDraft;catalog=nextCatalog;templates=nextTemplates;legacySnapshot=data.legacySnapshot;editingWorkoutId=session?.workoutId;editingOriginalDraft=session?clone(nextDraft):undefined;editingBase=session?.base}
+function applyLoadedData(data){const nextWeekly=weeklyStorage.settings(data),nextHistory=data.history.map(w=>model.validateStored(w,true)),nextDraft=data.draft?model.validateStored(data.draft,false,true):model.empty(),nextCatalog=(data.catalog??[]).map(validateDefinition),nextTemplates=(data.templates??[]).map(model.templateStored);let session;if(nextDraft.lifecycle?.timerVersion===1&&nextHistory.some(workout=>workout.id===nextDraft.lifecycle.sessionId))throw Error('Черновик уже присутствует в истории.');if(data.editing){session=validateEditing(data.editing, model.validateStored);const base=nextHistory.find(w=>w.id===session.workoutId);if(JSON.stringify(base)!==JSON.stringify(session.base))throw Error('Конфликт сохранённой правки истории.')}weeklyData=nextWeekly;history=nextHistory;draft=session?session.workout:nextDraft;catalog=nextCatalog;templates=nextTemplates;legacySnapshot=data.legacySnapshot;editingWorkoutId=session?.workoutId;editingOriginalDraft=session?clone(nextDraft):undefined;editingBase=session?.base}
 function editingState(){return editingWorkoutId?{workoutId:editingWorkoutId,base:clone(editingBase),workout:clone(draft)}:null}
 const timerSession=Hybrid.timerSession;
 let workoutTimer=null,stagedTimerDraft=null;
@@ -388,7 +390,7 @@ function guardTimerClock(){
  if(runningPageSuspended)return true;
  if(workoutTimer&&!timerSession.project(workoutTimer,timerSample()))return refreshTimerCheckpoint();
 }
-function timerCommands(runsKey, commands, apply, view) {
+function timerCommands(runsKey, commands, apply, view, makeId=uid) {
  const tickets=new WeakMap();
  return Object.freeze({
   read(){
@@ -411,13 +413,13 @@ function timerCommands(runsKey, commands, apply, view) {
     await recovery;
     throw Error('Сначала подтверди время прерванной тренировки.');
    }
-   const change=apply(draft,workoutTimer,type,timerSample(),uid,config);
+   const change=apply(draft,workoutTimer,type,timerSample(),makeId,config);
    return change.workout===draft?false:commitTimer(change);
   }
  });
 }
 Hybrid.intervals=timerCommands('intervalRuns',['start','pause','resume','skip','finish'],timerSession.intervalCommand,
- sample=>timerSession.intervalView(workoutTimer,sample));
+ sample=>timerSession.intervalView(workoutTimer,sample),()=>Hybrid.historyFacts.intervalRunId(uid()));
 Hybrid.running=timerCommands('runningRuns',['start','pause','resume','setSpeed','finish','correct'],timerSession.runningCommand,
  sample=>timerSession.runningView(draft,workoutTimer,sample));
 const intervalExerciseNames=new Map(sections.flatMap(section=>section.exercises));
@@ -451,7 +453,7 @@ async function saveIntervalMeasurement(runId,phaseId,values){
  }
  const exercise=existing||{id:uid(),exerciseId:phase.exerciseId,name:intervalName(phase.exerciseId).slice(0,100),
   note:'',recording,records:[]};
- const record={id:uid(),note:'Контрольный замер · раунд '+phase.round,...values};
+ const record={id:Hybrid.historyFacts.intervalMeasurementId(runId,phaseId,uid()),note:'Контрольный замер · раунд '+phase.round,...values};
  const order=draft.order??flowItems(draft).map(item=>item.token);
  const nextExercise={...exercise,records:[...exercise.records,record]};
  const nextOrder=existing?order:[...order,'e:'+exercise.id];
@@ -1540,7 +1542,7 @@ function showWorkoutTime(workout){
 
 const statsView=Hybrid.statsView.create($('#stats-view'),{
  getHistory:()=>history,getSortedHistory:sorted,getProfiles:allProfiles,getWeekly:()=>weeklyData,
- el,fmt,dateLabel,plural,basisNames,blockId,matches
+ el,fmt,dateLabel,plural,blockId
 });
 
 const historyView=Hybrid.historyView.create($('#history-view'),{
@@ -1553,16 +1555,17 @@ const historyView=Hybrid.historyView.create($('#history-view'),{
 const weeklyView=Hybrid.weeklyView.create($('#plan-view'),$('#weekly-hint'),{
  read:()=>({...weeklyData,history,draft,catalog,available:!!ready&&supportsTimers()&&!writeBlocked}),
  exercises:()=>{
-  const choices=new Map(allProfiles().map(profile=>[profile.id,profile]));
+  const choices=new Map(allProfiles().map(profile=>[profile.id,{...profile,sectionId:blockId(profile.sectionId,profile.id)}]));
   for(const entry of catalog){
    const profile=choices.get(entry.id);
-   if(profile&&entry.sectionId)choices.set(entry.id,{...profile,sectionId:blockId(entry.sectionId,entry.id)});
+   if(profile)choices.set(entry.id,{...profile,recording:entry.recording,bodyweight:entry.bodyweight,equipment:entry.equipment,
+    sectionId:entry.id===Hybrid.muscleUpId?'skill':entry.sectionId?blockId(entry.sectionId,entry.id):profile.sectionId});
   }
   for(const workout of history){
    for(const section of workout.sections){
     for(const exercise of section.exercises){
      if(!choices.has(exercise.exerciseId))choices.set(exercise.exerciseId,{
-      id:exercise.exerciseId,name:exercise.name,sectionId:blockId(section.id,exercise.exerciseId)
+      id:exercise.exerciseId,name:exercise.name,recording:exercise.recording,sectionId:blockId(section.id,exercise.exerciseId)
      });
     }
    }
@@ -1712,9 +1715,9 @@ function adoptLoadedState(data) {
  if(!editableSnapshot(data))return false;
  let session;
  if(data.editing){
-  session=validateEditing(data.editing);
+  session=validateEditing(data.editing, model.validateStored);
   const base=data.history.find(workout=>workout.id===session.workoutId);
-  if(JSON.stringify(base?model.validate(base,true):null)!==JSON.stringify(session.base)){
+  if(JSON.stringify(base?model.validateStored(base,true):null)!==JSON.stringify(session.base)){
    applyLoadedData({...data,editing:null});
    editingOriginalDraft=clone(draft);
    editingWorkoutId=session.workoutId;editingBase=session.base;draft=session.workout;
@@ -1825,7 +1828,7 @@ async function applyStorageUpgrade() {
    storageError(error);
   } else if (!db.version()&&!writeBlocked) {
    try {
-    await db.open({protocol:5});
+    await db.open({protocol:6});
     const data=await db.read();
     if(!adoptLoadedState(data))return;
    } catch(openError) { storageError(openError); }
@@ -1860,7 +1863,6 @@ async function restoreFull(data) {
   const protocol=fullBackup.requiredProtocol(data);
   await requireProtocolRecovery(protocol);
   const saved=await enqueue(async()=>{
-   if(protocol)await db.enableProtocol(protocol,{requireEmpty:true});
    ready=null;
    try { await db.restore(data); }
    catch(error) {
@@ -1920,7 +1922,7 @@ if(file.size>10*1024*1024)throw Error('Максимальный размер с�
 const incoming=validateBackup(raw);
 fullBackup.validateLegacyMetadata(incoming.legacySnapshot,incoming.lastBackup);
 backup=incoming;await queue;const current=await db.read().catch(failedStorageRead),plan=planImport(backup,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});pendingImport=backup;box.append(el('p','Новых тренировок: '+plan.added.length+'. Исправлений: '+plan.replaced.length+'. Уже есть: '+plan.skipped+'. Шаблонов: '+backup.templates.length+'. '+(plan.draft?'Черновик восстановится.':backup.draft&&!empty(backup.draft)?'Черновик из файла не будет импортирован; текущий черновик сохранится.':'Текущий черновик сохранится.')+(backup.editing?' Несохранённая правка истории восстановится отдельно.':'')));if(plan.replaced.length){box.append(el('p','Будут заменены только указанные тренировки: '+plan.replaced.map(r=>dateLabel(r.after.date)).join(', ')+'. Остальная история сохранится.'))}const b=btn('Импортировать',applyImport,'primary');b.id='confirm-import';box.append(b)}catch(e){box.append(el('p',e instanceof SyntaxError?'Не удалось прочитать JSON.':e.message))}if(backup)appendRestoreActions(box,backup);box.hidden=false}
-async function applyImport(){if(!pendingImport||busy||!ready)return;setBusy(true);try{const plan=await enqueue(async()=>{await activateWeekly();const current=await db.read(),plan=planImport(pendingImport,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});await db.import(plan.added,plan.draft,plan.catalog,plan.templates,{editing:plan.editing,legacySnapshot:plan.legacySnapshot,backup:plan.backup,corrections:plan.replaced});const corrected=new Map(plan.replaced.map(r=>[r.after.id,r.after]));history=[...current.history.map(w=>corrected.get(w.id)||model.validate(w,true)),...plan.added];catalog=plan.catalog;templates=plan.templates;return plan});if(plan.draft){if(editingWorkoutId)editingOriginalDraft=clone(plan.draft);else draft=plan.draft;}if(plan.legacySnapshot!=null)legacySnapshot=plan.legacySnapshot;if(plan.editing){if(!editingWorkoutId)editingOriginalDraft=draft;editingWorkoutId=plan.editing.workoutId;editingBase=clone(plan.editing.base);draft=clone(plan.editing.workout)}if(plan.draft)loadDraftTimer();pendingImport=null;$('#import-preview').hidden=true;renderToday();historyView.render();renderTemplates();storageOK();toast('Добавлено тренировок: '+plan.added.length+'.'+(plan.replaced.length?' Исправлено: '+plan.replaced.length+'.':''))}catch(e){toast(e.message)}finally{setBusy(false)}}
+async function applyImport(){if(!pendingImport||busy||!ready)return;setBusy(true);try{const plan=await enqueue(async()=>{await activateWeekly();const current=await db.read(),plan=planImport(pendingImport,{history:current.history,draft:editingWorkoutId?editingOriginalDraft:draft,templates:current.templates,editing:current.editing,legacySnapshot:current.legacySnapshot,backup:current.backup});await db.import(plan.added,plan.draft,plan.catalog,plan.templates,{editing:plan.editing,legacySnapshot:plan.legacySnapshot,backup:plan.backup,corrections:plan.replaced});const corrected=new Map(plan.replaced.map(r=>[r.after.id,r.after]));history=[...current.history.map(w=>corrected.get(w.id)||model.validateStored(w,true)),...plan.added];catalog=plan.catalog;templates=plan.templates;return plan});if(plan.draft){if(editingWorkoutId)editingOriginalDraft=clone(plan.draft);else draft=plan.draft;}if(plan.legacySnapshot!=null)legacySnapshot=plan.legacySnapshot;if(plan.editing){if(!editingWorkoutId)editingOriginalDraft=draft;editingWorkoutId=plan.editing.workoutId;editingBase=clone(plan.editing.base);draft=clone(plan.editing.workout)}if(plan.draft)loadDraftTimer();pendingImport=null;$('#import-preview').hidden=true;renderToday();historyView.render();renderTemplates();storageOK();toast('Добавлено тренировок: '+plan.added.length+'.'+(plan.replaced.length?' Исправлено: '+plan.replaced.length+'.':''))}catch(e){toast(e.message)}finally{setBusy(false)}}
 function setupWorker(){if(!('serviceWorker'in navigator)){$('#connection').textContent='Офлайн недоступен';return}const state=()=>$('#connection').textContent=!navigator.onLine?(navigator.serviceWorker.controller?'Без сети · офлайн':'Без сети'):(navigator.serviceWorker.controller?'Офлайн готов':'Готовим офлайн…');navigator.serviceWorker.addEventListener('controllerchange',state);window.addEventListener('online',state);window.addEventListener('offline',state);navigator.serviceWorker.register('./service-worker.js').then(reg=>{const show=()=>{if(reg.waiting&&navigator.serviceWorker.controller){waitingWorker=reg.waiting;$('#update-banner').hidden=false}};show();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',show));state()}).catch(e=>{console.error(e);$('#connection').textContent='Офлайн недоступен'});$('#update-app').onclick=async()=>{if(!waitingWorker||busy||!ready)return;if(editingWorkoutId){toast('Сначала сохрани изменения истории или отмени редактирование.');return}if(draft.lifecycle?.state==='running'||activeTimerBlock()||needsTimerRecovery()){toast('Заверши текущую тренировку или подтверди время перед обновлением.');return}setBusy(true);try{await enqueue(()=>db.draft(clone(draft)));navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});waitingWorker.postMessage({type:'SKIP_WAITING'})}catch(e){storageError(e);setBusy(false)}}}
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(b.dataset.view==='today'&&currentBlock){currentBlock=null;renderToday()}switchView(b.dataset.view)});$('#training-dock').onclick=()=>{currentBlock=$('#training-dock').dataset.section||null;switchView('today');renderToday();(currentBlock?$('#back-blocks'):$('#quick-blocks button'))?.focus({preventScroll:true})};$('#close-picker').onclick=()=>$('#picker').close();$('#exercise-search').oninput=renderPicker;
 Hybrid.equipmentLabels.forEach(([key,label])=>$('#equipment-filter').add(new Option(label,key)));$('#custom-equipment').add(new Option('Не указывать',''));Hybrid.equipmentLabels.filter(([key])=>key!=='all').forEach(([key,label])=>$('#custom-equipment').add(new Option(label,key)));$('#equipment-filter').onchange=renderPicker;
@@ -1986,7 +1988,7 @@ window.visualViewport?.addEventListener('scroll',syncEntryViewport);
 document.addEventListener('focusin',syncEntryViewport);
 document.addEventListener('focusout',()=>requestAnimationFrame(syncEntryViewport));
 
-setBusy(true);renderToday();db.open({protocol:5}).then(async()=>{let data=await db.read();const older=[...data.history,data.draft].filter(w=>w&&![2,3].includes(w.schemaVersion));
+setBusy(true);renderToday();db.open({protocol:6}).then(async()=>{let data=await db.read();const older=[...data.history,data.draft].filter(w=>w&&![2,3].includes(w.schemaVersion));
 if(older.length){
  if(!editableSnapshot(data))return;
  if(db.version()!==2||older.some(w=>w.schemaVersion!==undefined&&w.schemaVersion!==1))throw Error('Версия записи не поддерживается.');
