@@ -1,0 +1,455 @@
+'use strict';
+(() => {
+  const phaseNames = { prepare: 'Подготовка', work: 'Работа', rest: 'Восстановление', transition: 'Смена упражнения' };
+  const cues = {
+    work: [[660, .12], [990, .14]],
+    rest: [[520, .15], [350, .18]],
+    finished: [[523, .12], [659, .12], [784, .24]],
+    count: [[760, .08]]
+  };
+  const storageKey = 'hybrid:interval-settings:' + new URL('.', location.href).pathname;
+  const countdownKey = storageKey + ':countdown';
+  const defaults = {
+    mode: 'sequential', rounds: 3, transition: 10, sound: true,
+    exercises: [{ exerciseId: 'burpee', work: 30, rest: 15, rounds: 3 }]
+  };
+
+  function createIntervalView({ read, snapshot, command, measure, entries, nameFor, measurementProfile }) {
+    const $ = id => document.getElementById('interval-' + id);
+    const root = $('workspace'), setup = $('setup'), rows = $('exercises'), target = $('target');
+    const circular = () => $('mode').value === 'circular';
+    let initialized = false, controlling = false, measuring = false, configureAfter = null;
+    let context, nextToneAt = 0, audioRun, lastPhaseCue = -1, finishedCue = false;
+    const scheduledTones = new Set();
+    let countdownPhase, lastCount = 4;
+    let measurementRun, measurementResults;
+
+    function unlock() {
+      if (!$('sound').checked) return;
+      try {
+        const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
+        if (Audio) context ??= new Audio();
+        context?.resume()?.catch(() => {});
+      } catch { /* The timer remains usable without audio. */ }
+    }
+
+    function play(cue) {
+      if (!$('sound').checked || document.hidden || context?.state !== 'running') return;
+      let at = Math.max(context.currentTime, nextToneAt);
+      try {
+        for (const [frequency, duration] of cues[cue]) {
+          const tone = context.createOscillator(), envelope = context.createGain();
+          tone.frequency.value = frequency;
+          tone.connect(envelope);
+          envelope.connect(context.destination);
+          envelope.gain.setValueAtTime(.0001, at);
+          envelope.gain.exponentialRampToValueAtTime(.23, at + .012);
+          envelope.gain.exponentialRampToValueAtTime(.0001, at + duration);
+          tone.start(at);
+          tone.stop(at + duration);
+          scheduledTones.add(tone);
+          tone.onended = () => { scheduledTones.delete(tone); tone.disconnect(); envelope.disconnect(); };
+          at += duration + .028;
+        }
+        nextToneAt = at;
+      } catch { /* Audio availability never controls the timer. */ }
+    }
+
+    function stopCues() {
+      for (const tone of scheduledTones) {
+        try { tone.stop(); } catch { /* The oscillator has already stopped. */ }
+      }
+      scheduledTones.clear();
+      nextToneAt = context?.currentTime ?? 0;
+    }
+
+    function selectAudioRun(id) {
+      if (id === audioRun) return;
+      audioRun = id;
+      lastPhaseCue = -1;
+      finishedCue = false;
+      countdownPhase = null;
+      lastCount = 4;
+    }
+
+    function publish({ runId, events }) {
+      selectAudioRun(runId);
+      for (const event of events) {
+        if (event.type === 'sessionFinished' && !finishedCue) {
+          finishedCue = true;
+          stopCues();
+          play('finished');
+        }
+        if (event.type === 'phaseStarted' && event.phaseId > lastPhaseCue) {
+          lastPhaseCue = event.phaseId;
+          if (event.kind === 'work' || event.kind === 'rest') {
+            stopCues();
+            play(event.kind);
+          }
+        }
+      }
+    }
+
+    function countdown(run, view) {
+      if (!run || !view?.phase) return;
+      selectAudioRun(run.id);
+      if (view.phase.id !== countdownPhase) {
+        countdownPhase = view.phase.id;
+        lastCount = 4;
+        try {
+          const mark = JSON.parse(sessionStorage.getItem(countdownKey));
+          if (mark?.runId === run.id && mark.phaseId === countdownPhase && [1, 2, 3].includes(mark.seconds)) {
+            lastCount = mark.seconds;
+          }
+        } catch { /* Continue with the in-memory watermark. */ }
+      }
+      const seconds = Math.ceil(view.remainingMs / 1000);
+      if (view.status === 'running' && !view.due && run.phaseId === String(view.phase.id) &&
+          seconds >= 1 && seconds < lastCount) {
+        lastCount = seconds;
+        try {
+          sessionStorage.setItem(countdownKey, JSON.stringify({ runId: run.id, phaseId: countdownPhase, seconds }));
+        } catch { /* Continue with the in-memory watermark. */ }
+        play('count');
+      }
+    }
+
+    function number(label, key, value, min, max) {
+      const field = document.createElement('label');
+      const input = document.createElement('input');
+      field.textContent = label;
+      field.dataset.field = key;
+      input.type = 'number';
+      input.inputMode = 'numeric';
+      input.min = min;
+      input.max = max;
+      input.required = true;
+      input.value = value;
+      field.append(input);
+      return field;
+    }
+
+    function updateSetup() {
+      $('rounds-field').hidden = !circular();
+      $('rounds').disabled = !circular();
+      for (const [index, row] of [...rows.children].entries()) {
+        row.querySelector('legend').textContent = 'Упражнение ' + (index + 1);
+        row.querySelector('[data-move]').disabled = index === 0;
+        row.querySelector('[data-remove]').disabled = rows.children.length === 1;
+        const field = row.querySelector('[data-field=rounds]');
+        field.hidden = circular();
+        field.firstElementChild.disabled = circular();
+      }
+      $('add').disabled = rows.children.length >= 100;
+    }
+
+    function addRow(item) {
+      const row = document.createElement('fieldset');
+      row.className = 'interval-row';
+      const legend = document.createElement('legend'), label = document.createElement('label');
+      const select = document.createElement('select'), actions = document.createElement('div');
+      select.required = true;
+      label.textContent = 'Упражнение';
+      label.append(select);
+      const move = document.createElement('button'), remove = document.createElement('button');
+      move.dataset.move = '';
+      remove.dataset.remove = '';
+      for (const button of [move, remove]) {
+        button.type = 'button';
+        button.className = 'text-button';
+      }
+      move.textContent = 'Выше';
+      remove.textContent = 'Удалить';
+      move.onclick = () => {
+        if (!row.previousElementSibling) return;
+        rows.insertBefore(row, row.previousElementSibling);
+        updateSetup();
+        (move.disabled ? select : move).focus();
+        persist();
+      };
+      remove.onclick = () => {
+        const adjacent = row.nextElementSibling || row.previousElementSibling;
+        row.remove();
+        updateSetup();
+        adjacent?.querySelector('select').focus();
+        persist();
+      };
+      actions.className = 'interval-row-actions';
+      actions.append(move, remove);
+      row.append(legend, label, number('Работа, сек', 'work', item.work, 1, 86400),
+        number('Отдых, сек', 'rest', item.rest, 0, 86400), number('Раунды', 'rounds', item.rounds, 1, 1000), actions);
+      populate(select, item.exerciseId);
+      rows.append(row);
+      return select;
+    }
+
+    function populate(select, selected) {
+      const choices = entries();
+      select.replaceChildren(new Option('Выбери упражнение', ''));
+      if (selected && !choices.some(entry => entry.id === selected)) {
+        select.add(new Option(nameFor(selected), selected));
+      }
+      for (const { id, name } of choices) select.add(new Option(name, id));
+      select.value = selected;
+    }
+
+    function settings() {
+      return {
+        mode: $('mode').value, rounds: Number($('rounds').value), transition: Number($('transition').value),
+        sound: $('sound').checked,
+        exercises: [...rows.children].map(row => ({
+          exerciseId: row.querySelector('select').value,
+          ...Object.fromEntries([...row.querySelectorAll('[data-field]')].map(field => [
+            field.dataset.field, Number(field.firstElementChild.value)
+          ]))
+        }))
+      };
+    }
+
+    function persist() {
+      try { localStorage.setItem(storageKey, JSON.stringify(settings())); } catch { /* Storage can be disabled. */ }
+    }
+
+    function initialize() {
+      let saved;
+      try { saved = JSON.parse(localStorage.getItem(storageKey)); } catch { /* Use defaults. */ }
+      const config = { ...defaults, ...saved };
+      $('mode').value = config.mode === 'circular' ? 'circular' : 'sequential';
+      $('rounds').value = config.rounds;
+      $('transition').value = config.transition;
+      $('sound').checked = config.sound !== false;
+      const exercises = Array.isArray(config.exercises) ? config.exercises.filter(item =>
+        item && typeof item.exerciseId === 'string').slice(0, 100) : [];
+      for (const item of exercises.length ? exercises : defaults.exercises) addRow(item);
+      updateSetup();
+      initialized = true;
+    }
+
+    function config() {
+      const { mode, rounds, transition, exercises } = settings();
+      const plan = {
+        mode, transitionMs: transition * 1000,
+        exercises: exercises.map(item => ({
+          exerciseId: item.exerciseId, workMs: item.work * 1000, restMs: item.rest * 1000,
+          ...(circular() ? {} : { rounds: item.rounds })
+        })),
+        ...(circular() ? { rounds } : {})
+      };
+      if (!Hybrid.intervalEngine.create(plan).state) throw Error('Выбери упражнения. Лимит серии — 1000 рабочих интервалов.');
+      return plan;
+    }
+
+    function showError(text = '') {
+      $('error').textContent = text;
+      $('error').hidden = !text;
+    }
+
+    async function runAction(type, action, focusId) {
+      const measurement = type === 'measure';
+      if (measurement ? measuring : controlling) return;
+      showError();
+      if (measurement) measuring = true;
+      else controlling = true;
+      let saved;
+      try {
+        saved = await action();
+        if (saved && !measurement) configureAfter = null;
+      } catch (error) { showError(error.message); }
+      finally {
+        if (measurement) measuring = false;
+        else controlling = false;
+        refresh();
+      }
+      if (saved && focusId && !root.hidden) $(focusId).focus();
+    }
+
+    function control(type) {
+      const state = read();
+      if (!state || root.hidden) return;
+      const { run } = state;
+      if (type === 'skip' && (run?.id !== $('skip').dataset.run || run?.phaseId !== $('skip').dataset.phase)) return;
+      if (type === 'resume') unlock();
+      void runAction(type, () => command(state.token, type, type === 'start' ? config() : undefined),
+        type === 'start' ? 'toggle' : type === 'finish' ? 'new' : null);
+    }
+
+    function setText(id, value) {
+      if ($(id).textContent !== value) $(id).textContent = value;
+    }
+
+    const clock = ms => {
+      const seconds = Math.ceil(ms / 1000);
+      return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+    };
+    const precision = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
+    const exact = ms => precision.format(ms / 1000) + ' с';
+
+    function measurementFields(profile) {
+      return profile ? Hybrid.recording.fields(profile).filter(key => ['reps', 'weightKg', 'addedWeightKg'].includes(key)) : [];
+    }
+
+    function showMeasurements(run, observedWork, locked) {
+      const changedRun = measurementRun !== run.id;
+      if (changedRun) {
+        $('measure-form').reset();
+        $('measure').open = false;
+        $('measure-status').textContent = '';
+        measurementRun = run.id;
+      }
+      if (changedRun || measurementResults !== run.results) {
+        const selected = changedRun ? '' : target.value;
+        const options = [];
+        for (const result of observedWork) {
+          const phase = run.phases[Number(result.phaseId)];
+          if (result.durationMs > 0 && measurementFields(measurementProfile(phase.exerciseId)).length) {
+            options.push(new Option(nameFor(phase.exerciseId) + ' · раунд ' + phase.round, result.phaseId));
+          }
+        }
+        target.replaceChildren(...options);
+        target.value = selected && options.some(option => option.value === selected)
+          ? selected : options.at(-1)?.value ?? '';
+        measurementResults = run.results;
+      }
+      $('measure').hidden = target.options.length === 0;
+      const exerciseId = run.phases[Number(target.value)]?.exerciseId;
+      const profile = exerciseId ? measurementProfile(exerciseId) : null;
+      const fields = measurementFields(profile);
+      const weightField = fields.find(key => key !== 'reps');
+      $('reps-field').hidden = !fields.includes('reps');
+      $('weight-field').hidden = !weightField;
+      $('weight').dataset.key = weightField || '';
+      if (weightField) setText('weight-label', Hybrid.recording.weightLabel(profile));
+      target.disabled = measuring;
+      $('reps').disabled = measuring || $('reps-field').hidden;
+      $('weight').disabled = measuring || !weightField;
+      $('measure-save').disabled = locked || measuring;
+    }
+
+    function refresh() {
+      const state = snapshot();
+      const { run, view } = state;
+      if (!state.enabled || state.recoveryRequired || run?.status === 'paused' || document.hidden || !$('sound').checked) {
+        stopCues();
+      }
+      if (state.enabled && !state.recoveryRequired) countdown(run, view);
+      const opened = state.visible;
+      const showRun = !!run && (run.status !== 'finished' || configureAfter !== run.id);
+      root.hidden = !opened;
+      root.parentElement.toggleAttribute('data-interval-focus', opened && showRun);
+      if (!opened) return;
+      if (!initialized) initialize();
+      setup.hidden = showRun;
+      $('session').hidden = !showRun;
+      const locked = !state.enabled || state.recoveryRequired || controlling;
+      const controls = $('session');
+      controls.dataset.status = run?.status || '';
+      $('start').disabled = locked;
+      $('mute').setAttribute('aria-pressed', String(!$('sound').checked));
+      $('mute').textContent = $('sound').checked ? 'Звук включён' : 'Звук выключен';
+      if (!showRun) return;
+
+      const finished = run.status === 'finished';
+      const phase = finished ? null : view?.phase || run.phases[Number(run.phaseId)];
+      const phaseIndex = phase ? Number(phase.id) : run.phases.length;
+      const next = run.phases.slice(phaseIndex + (phase?.kind === 'work' ? 1 : 0)).find(item => item.kind === 'work');
+      const exercise = phase?.kind === 'work' ? phase : next;
+      const observedWork = run.results.filter(result => run.phases[Number(result.phaseId)].kind === 'work');
+      const planned = run.phases.filter(item => item.kind === 'work').length;
+      const observed = { work: 0, rest: 0 };
+      for (const result of run.results) {
+        const kind = run.phases[Number(result.phaseId)].kind;
+        if (kind === 'work' || kind === 'rest') observed[kind] += result.durationMs;
+      }
+      const elapsed = view?.confirmedElapsedMs ?? run.openElapsedMs ?? 0;
+      if (phase?.kind === 'work' || phase?.kind === 'rest') observed[phase.kind] += elapsed;
+      controls.dataset.phase = phase?.kind || 'finished';
+      setText('phase', state.recoveryRequired ? 'Требуется восстановление' : finished ? 'Серия завершена'
+        : state.waiting ? 'Сохранение · таймер приостановлен'
+          : (run.status === 'paused' ? 'Пауза · ' : '') + phaseNames[phase.kind]);
+      setText('time', finished ? clock(observed.work + observed.rest) : clock(phase.durationMs - elapsed));
+      $('time').setAttribute('aria-label', finished ? 'Подтверждённое время работы и восстановления' : 'До конца фазы');
+      setText('exercise', exercise ? nameFor(exercise.exerciseId) : 'Итог серии');
+      setText('next', exercise ? (phase.kind === 'rest' ? 'Далее · ' : '') + 'Раунд ' + exercise.round +
+        (phase?.kind === 'work' && next ? ' · Далее ' + nameFor(next.exerciseId) : '') : '');
+      $('progress').max = planned;
+      $('progress').value = observedWork.length;
+      setText('progress-label', 'Пройдено интервалов · ' + observedWork.length + ' / ' + planned);
+      setText('work-total', exact(observed.work));
+      setText('rest-total', exact(observed.rest));
+      $('toggle').textContent = run.status === 'paused' ? 'Продолжить' : 'Пауза';
+      for (const id of ['toggle', 'skip', 'finish']) {
+        $(id).hidden = finished || state.recoveryRequired;
+        $(id).disabled = locked;
+      }
+      $('skip').disabled ||= run.openElapsedMs === undefined;
+      $('skip').dataset.run = run.id;
+      $('skip').dataset.phase = run.phaseId || '';
+      $('new').hidden = !finished;
+      showMeasurements(run, observedWork, locked);
+    }
+
+    setup.onchange = event => {
+      if (event.target === $('sound')) unlock();
+      updateSetup();
+      persist();
+    };
+    $('add').onclick = () => {
+      addRow({ ...defaults.exercises[0], exerciseId: '' }).focus();
+      updateSetup();
+    };
+    setup.onsubmit = event => {
+      event.preventDefault();
+      unlock();
+      persist();
+      control('start');
+    };
+    $('mute').onclick = () => {
+      $('sound').checked = !$('sound').checked;
+      unlock();
+      persist();
+      refresh();
+    };
+    $('toggle').onclick = () => control(snapshot().run?.status === 'paused' ? 'resume' : 'pause');
+    $('skip').onclick = event => { if (event.detail <= 1) control('skip'); };
+    $('finish').onclick = () => control('finish');
+    $('new').onclick = () => {
+      configureAfter = snapshot().run?.id;
+      for (const select of rows.querySelectorAll('select')) populate(select, select.value);
+      showError();
+      refresh();
+      $('mode').focus();
+    };
+    $('measure-form').onsubmit = event => {
+      event.preventDefault();
+      const { run } = read() || {};
+      if (!run || run.id !== measurementRun) return;
+      const values = {};
+      for (const [input, key] of [[$('reps'), 'reps'], [$('weight'), $('weight').dataset.key]]) {
+        if (!input.disabled && input.value !== '') values[key] = input.valueAsNumber;
+      }
+      const phaseId = target.value;
+      $('measure-status').textContent = '';
+      void runAction('measure', async () => {
+        if (!Object.keys(values).length) throw Error('Введи повторения или вес.');
+        const writing = measure(run.id, phaseId, values);
+        refresh();
+        const saved = await writing;
+        if (saved) {
+          $('reps').value = '';
+          $('weight').value = '';
+          $('measure-status').textContent = 'Замер сохранён';
+        }
+        return saved;
+      });
+    };
+    target.onchange = () => {
+      $('reps').value = '';
+      $('weight').value = '';
+      $('measure-status').textContent = '';
+      refresh();
+    };
+    return { refresh, publish };
+  }
+
+  Hybrid.createIntervalView = createIntervalView;
+})();

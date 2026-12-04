@@ -125,6 +125,18 @@
       ? intervals.project(runtime.interval.state, sample.mono).view : null;
   }
 
+  function releaseInterval(workout, runtime, sample) {
+    if (!runtime?.interval || unfinishedRun(workout)?.status !== 'running') return { workout, runtime };
+    const state = project(runtime, sample) && intervals.reanchor(runtime.interval.state, sample.mono);
+    if (!state) return { workout: recoveredDraft(workout), runtime: null };
+    return { workout, runtime: { ...runtime, interval: { ...runtime.interval, state, sample } } };
+  }
+
+  function carryIntervalEvents(change, intervalEvents) {
+    if (intervalEvents) change.intervalEvents = intervalEvents;
+    return change;
+  }
+
   function intervalCommand(workout, runtime, type, sample, newId, config, save = true) {
     const run = unfinishedRun(workout);
     if (workout.lifecycle?.state === 'recoveryRequired' || runtime && !project(runtime, sample)) {
@@ -185,6 +197,7 @@
         ...(next.phaseStarted ? { openElapsedMs: next.confirmedElapsedMs } : {})
       } : {})
     });
+    if (result.events.length) change.intervalEvents = { runId: active.id, events: result.events };
     return change;
   }
 
@@ -193,7 +206,8 @@
     if (!run) return transitionClock(workout, runtime, type, blockId, sample, newId);
     if (type === 'finishWorkout') {
       const change = intervalCommand(workout, runtime, 'finish', sample, newId);
-      return transitionClock(change.workout, change.runtime, type, blockId, sample, newId);
+      return carryIntervalEvents(transitionClock(change.workout, change.runtime, type, blockId, sample, newId),
+        change.intervalEvents);
     }
     if (blockId === intervalBlock) {
       const command = type === 'finishBlock' ? 'finish' : type === 'pause' ||
@@ -204,7 +218,8 @@
       fail('Сначала поставь интервалы на паузу.');
     }
     const change = run.status === 'running' ? checkpoint(workout, runtime, sample) : { workout, runtime };
-    return transitionClock(change.workout, change.runtime, type, blockId, sample, newId);
+    return carryIntervalEvents(transitionClock(change.workout, change.runtime, type, blockId, sample, newId),
+      change.intervalEvents);
   }
 
   function checkpoint(workout, runtime, sample, save = true) {
@@ -245,7 +260,8 @@
   function setBlock(workout, runtime, block, seconds, sample, newId) {
     const run = unfinishedRun(workout);
     if (run && block === intervalBlock) fail('Заверши интервальную серию перед изменением времени блока.');
-    if (run?.status === 'running') ({ workout, runtime } = checkpoint(workout, runtime, sample));
+    let intervalEvents;
+    if (run?.status === 'running') ({ workout, runtime, intervalEvents } = checkpoint(workout, runtime, sample));
     let view = runtime && project(runtime, sample);
     if (runtime && !view) fail('Время таймера требует подтверждения.');
     if (seconds === null && view?.activeBlock === block) {
@@ -271,7 +287,8 @@
       ...runtime, clearedBlocks,
       offsets: { ...runtime.offsets, [block]: Math.round((seconds ?? 0) * 1000) - elapsed }
     };
-    return { workout: snapshot(next, nextRuntime, view, sample), runtime: nextRuntime };
+    return carryIntervalEvents({ workout: snapshot(next, nextRuntime, view, sample), runtime: nextRuntime },
+      intervalEvents);
   }
 
   function blockTotal(workout, runtime, view, block) {
@@ -281,5 +298,5 @@
   }
 
   Hybrid.timerSession = { controlled, recoveredDraft, transition, project, checkpoint, resolve, setBlock, blockTotal,
-    intervalCommand, intervalView };
+    intervalCommand, intervalView, releaseInterval };
 })();

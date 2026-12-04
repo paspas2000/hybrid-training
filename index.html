@@ -28,6 +28,7 @@
   <script src="./stats-view.js" defer></script>
   <script src="./backup.js" defer></script>
   <script src="./full-backup.js" defer></script>
+  <script src="./interval-view.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -72,6 +73,61 @@
           <button id="back-blocks" class="text-button" type="button" aria-label="Все блоки">←</button>
           <h2 id="block-title"></h2>
         </header>
+        <section id="interval-workspace" aria-labelledby="interval-title" hidden>
+          <form id="interval-setup" class="workout-surface">
+            <header class="interval-heading">
+              <h3 id="interval-title">Интервалы</h3>
+              <label class="interval-sound"><input id="interval-sound" type="checkbox" checked> Звук</label>
+            </header>
+            <div class="interval-settings">
+              <label>Режим<select id="interval-mode"><option value="sequential">Последовательный</option><option value="circular">Круговой</option></select></label>
+              <label>На смену, сек<input id="interval-transition" type="number" min="0" max="86400" required value="10" inputmode="numeric"></label>
+              <label id="interval-rounds-field" hidden>Круги<input id="interval-rounds" type="number" min="1" max="1000" required value="3" inputmode="numeric" disabled></label>
+            </div>
+            <p class="interval-hint">Время на смену прибавляется к отдыху перед другим упражнением.</p>
+            <div id="interval-exercises"></div>
+            <button id="interval-add" type="button" class="text-button">+ Упражнение</button>
+            <button id="interval-start" type="submit" class="primary">Начать интервалы</button>
+          </form>
+          <div id="interval-session" hidden>
+            <div class="interval-stage workout-surface">
+              <div class="interval-stage-top">
+                <p id="interval-phase" role="status"></p>
+                <button id="interval-mute" class="text-button" type="button" aria-pressed="false">Звук</button>
+              </div>
+              <p id="interval-time" role="timer" aria-label="До конца фазы"></p>
+              <h3 id="interval-exercise"></h3>
+              <p id="interval-next"></p>
+              <div class="interval-progress">
+                <label for="interval-progress" id="interval-progress-label"></label>
+                <progress id="interval-progress" value="0" max="1"></progress>
+              </div>
+            </div>
+            <div class="interval-actions">
+              <button id="interval-toggle" class="primary" type="button">Пауза</button>
+              <button id="interval-skip" class="secondary" type="button">Пропустить</button>
+              <button id="interval-finish" class="text-button" type="button">Завершить серию</button>
+              <button id="interval-new" class="primary" type="button" hidden>Настроить новую серию</button>
+            </div>
+            <dl class="interval-totals workout-surface" aria-label="Подтверждённое время серии">
+              <div><dt>Работа</dt><dd id="interval-work-total">0 с</dd></div>
+              <div><dt>Восстановление</dt><dd id="interval-rest-total">0 с</dd></div>
+            </dl>
+            <details id="interval-measure" class="workout-surface" hidden>
+              <summary>Записать контрольный замер</summary>
+              <form id="interval-measure-form">
+                <label>Рабочий интервал<select id="interval-target" required></select></label>
+                <div class="interval-settings">
+                  <label id="interval-reps-field">Повторения<input id="interval-reps" type="number" min="0" max="100000" inputmode="numeric"></label>
+                  <label id="interval-weight-field"><span id="interval-weight-label">Вес, кг</span><input id="interval-weight" type="number" min="0" max="100000" step="any" inputmode="decimal"></label>
+                </div>
+                <button id="interval-measure-save" class="secondary" type="submit">Сохранить замер</button>
+                <p id="interval-measure-status" role="status"></p>
+              </form>
+            </details>
+          </div>
+          <p id="interval-error" class="error-text" role="alert" hidden></p>
+        </section>
         <section class="block-clock" aria-label="Таймер блока">
           <div class="timer-row">
             <div><span class="w3-clock-label">Время блока</span><div id="timer-value" role="timer" aria-label="Время блока">0:00</div></div>

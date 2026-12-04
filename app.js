@@ -274,7 +274,7 @@ function loadDraftTimer(){
 function timerConflictDraft(){
  const workout=activeDraft();
  if(stagedTimerDraft)return stagedTimerDraft;
- if(!workoutTimer)return workout;
+ if(!workoutTimer||busy&&workoutTimer.interval)return workout;
  const sample=timerSample();
  return timerSession.checkpoint(workout,workoutTimer,sample).workout;
 }
@@ -292,6 +292,8 @@ function showTimerRecovery(){
 async function commitTimer(change){
  const owner=ready,workout=activeDraft();
  const snapshot=model.validate(change.workout,false,true);
+ const measurementField=document.activeElement?.closest('#interval-measure-form :is(input,select)');
+ let committedEvents;
  stagedTimerDraft=snapshot;
  setBusy(true);
  try{
@@ -302,11 +304,17 @@ async function commitTimer(change){
   Object.assign(workout,change.workout);
   workoutTimer=change.runtime;
   storageOK();
+  committedEvents=change.intervalEvents;
   return true;
  }catch(error){
   if(error.code==='INTERVAL_RECOVERY_UNAVAILABLE')throw error;
   storageError(error);return false;
- }finally{stagedTimerDraft=null;setBusy(false);syncIntervalTick()}
+ }finally{
+  stagedTimerDraft=null;setBusy(false,committedEvents);
+  if(ready===owner&&measurementField?.offsetParent&&!measurementField.disabled&&document.activeElement===document.body){
+   measurementField.focus({preventScroll:true});
+  }
+ }
 }
 function refreshTimerCheckpoint(save=false){
  if(!ready||busy||!workoutTimer)return;
@@ -318,10 +326,11 @@ function refreshTimerCheckpoint(save=false){
 }
 function syncIntervalTick(){
  clearTimeout(intervalTick);
- if(!ready||!workoutTimer?.interval||activeDraft().intervalRuns.at(-1)?.status!=='running')return;
+ if(!ready||busy||!workoutTimer?.interval||activeDraft().intervalRuns.at(-1)?.status!=='running')return;
  const view=timerSession.intervalView(workoutTimer,timerSample());
  intervalTick=setTimeout(()=>{
   try{refreshTimerCheckpoint()}catch(error){storageError(error)}
+  intervalUI.refresh();
   syncIntervalTick();
  },Math.max(1,Math.min(100,view?.remainingMs??100)));
 }
@@ -353,6 +362,66 @@ Hybrid.intervals=Object.freeze({
   const change=timerSession.intervalCommand(draft,workoutTimer,type,timerSample(),uid,config);
   return change.workout===draft?false:commitTimer(change);
  }
+});
+const intervalExerciseNames=new Map(sections.flatMap(section=>section.exercises));
+const intervalCanMeasure=id=>intervalExerciseNames.has(id)||id.startsWith('custom:');
+const intervalName=id=>intervalExerciseNames.get(id)||catalog.find(entry=>entry.id===id)?.name||
+ matches(draft,id)[0]?.name||(id.startsWith('custom:')?history.flatMap(workout=>matches(workout,id))[0]?.name:null)||id;
+const intervalSection=()=>draft.sections.find(section=>section.id==='anaerobic');
+const intervalRecordedExercise=id=>intervalSection().exercises.find(item=>
+ item.exerciseId===id&&!item.groupId&&!item.variant&&item.recording);
+function intervalMeasurementProfile(id){
+ if(!intervalCanMeasure(id))return null;
+ const def=catalog.find(entry=>entry.id===id);
+ return intervalRecordedExercise(id)?.recording||Hybrid.recording.resolve(def||{
+  id,equipment:Hybrid.equipment[id],bodyweight:Hybrid.bodyweightIds.includes(id)
+ });
+}
+async function saveIntervalMeasurement(runId,phaseId,values){
+ if(!ready||busy||writeBlocked||editingWorkoutId||needsTimerRecovery()||guardTimerClock())return false;
+ const owner=draft,run=draft.intervalRuns?.at(-1);
+ const phase=run?.phases[Number(phaseId)];
+ if(run?.id!==runId||phase?.id!==phaseId||phase.kind!=='work'||!intervalCanMeasure(phase.exerciseId)||
+    !run.results.some(result=>result.phaseId===phaseId&&result.durationMs>0)){
+  throw Error('Рабочий интервал больше недоступен.');
+ }
+ // Keep explicit measurements in the ordinary journal and interval facts in W4.2.
+ const section=intervalSection(),existing=intervalRecordedExercise(phase.exerciseId);
+ const recording=intervalMeasurementProfile(phase.exerciseId);
+ const fields=Hybrid.recording.fields(recording);
+ if(!Object.keys(values).length||Object.keys(values).some(key=>!fields.includes(key))){
+  throw Error('Проверь поля контрольного замера.');
+ }
+ const exercise=existing||{id:uid(),exerciseId:phase.exerciseId,name:intervalName(phase.exerciseId).slice(0,100),
+  note:'',recording,records:[]};
+ const record={id:uid(),note:'Контрольный замер · раунд '+phase.round,...values};
+ const order=draft.order??flowItems(draft).map(item=>item.token);
+ const nextExercise={...exercise,records:[...exercise.records,record]};
+ const nextOrder=existing?order:[...order,'e:'+exercise.id];
+ const exercises=existing?section.exercises.map(item=>item===exercise?nextExercise:item):[...section.exercises,nextExercise];
+ model.validate({...draft,order:nextOrder,sections:draft.sections.map(item=>item===section?{...section,exercises}:item)},false,true);
+ exercise.records.push(record);
+ if(!existing)section.exercises.push(exercise);
+ draft.order=nextOrder;
+ const saved=await saveDraft();
+ if(saved&&ready&&!busy&&owner===draft)renderToday();
+ return saved;
+}
+const intervalUI=Hybrid.createIntervalView({
+ read:Hybrid.intervals.read,
+ command:Hybrid.intervals.command,
+ snapshot:()=>({
+  visible:currentBlock==='anaerobic'&&!!ready&&!editingWorkoutId&&supportsTimers(),
+  enabled:!!ready&&!busy&&!writeBlocked,
+  waiting:busy&&!!ready,
+  run:!editingWorkoutId?draft.intervalRuns?.at(-1):null,
+  view:timerSession.intervalView(workoutTimer,timerSample()),
+  recoveryRequired:needsTimerRecovery()
+ }),
+ entries:()=>libraryEntries().sort((a,b)=>a.name.localeCompare(b.name,'ru')),
+ nameFor:intervalName,
+ measurementProfile:intervalMeasurementProfile,
+ measure:saveIntervalMeasurement
 });
 function changeBlockTimer(command='toggle'){
  if(!ready||busy||!currentBlock||editingWorkoutId||needsTimerRecovery())return;
@@ -409,7 +478,33 @@ function saveCatalog(){if(!ready)return;const snapshot=clone(catalog);enqueue(()
 function saveTemplates(){if(!ready)return;const snapshot=clone(templates);enqueue(()=>db.templates(snapshot)).catch(storageError)}
 function plural(n,words){return words[n%10===1&&n%100!==11?0:n%10>=2&&n%10<=4&&(n%100<12||n%100>14)?1:2]}
 function updateTotal(){const n=count(draft),editing=!!editingWorkoutId;$('#exercise-total').textContent=n+' '+plural(n,['упражнение','упражнения','упражнений']);$('#finish').disabled=!ready||busy||!!compactEntries.get(draft)?.saving||(!editing&&needsTimerRecovery())||(!n&&!(draft.groups||[]).length&&!Hybrid.timing.has(draft));$('#finish').toggleAttribute('data-editing',editing);$('#finish').textContent=editing?'Сохранить изменения':'Завершить тренировку';$('#clear-draft').textContent=editing?'Отменить редактирование':'Очистить черновик';$('#clear-draft').disabled=!ready||busy||(editing?false:empty(draft))}
-function setBusy(v){busy=v;const locked=v||!ready;document.querySelectorAll('main .view,.dock-shell,.data-link').forEach(node=>node.inert=locked);if(locked)$('#training-dock').disabled=true;if(locked)document.querySelectorAll('#today-view input,#today-view textarea,#today-view select,#today-view button,#data-view button,#import-file,#confirm-import').forEach(e=>e.disabled=true);else{document.querySelectorAll('#today-view button,#data-view button,#confirm-import').forEach(e=>e.disabled=false);renderToday();renderTemplates();$('#workout-date').disabled=!ready;$('#workout-note').disabled=!ready;$('#import-file').disabled=!ready}updateTotal()}
+function setBusy(v,intervalEvents){
+ if(!v&&busy&&ready&&workoutTimer?.interval){
+  const workout=activeDraft();
+  const released=timerSession.releaseInterval(workout,workoutTimer,timerSample());
+  if(released.workout!==workout)Object.assign(workout,released.workout);
+  workoutTimer=released.runtime;
+ }
+ busy=v;
+ if(intervalEvents&&ready&&!needsTimerRecovery(activeDraft()))intervalUI.publish(intervalEvents);
+ const locked=v||!ready;
+ document.querySelectorAll('main .view,.dock-shell,.data-link').forEach(node=>node.inert=locked);
+ if(locked){
+  $('#training-dock').disabled=true;
+  document.querySelectorAll('#today-view input,#today-view textarea,#today-view select,#today-view button,#data-view button,#import-file,#confirm-import').forEach(e=>{
+   if(!e.closest('#interval-workspace'))e.disabled=true;
+  });
+  if(workoutTimer?.interval||!ready)intervalUI.refresh();
+ }else{
+  document.querySelectorAll('#today-view button,#data-view button,#confirm-import').forEach(e=>{
+   if(!e.closest('#interval-workspace'))e.disabled=false;
+  });
+  renderToday();renderTemplates();
+  $('#workout-date').disabled=false;$('#workout-note').disabled=false;$('#import-file').disabled=false;
+ }
+ syncIntervalTick();
+ updateTotal();
+}
 function definition(id,name){let d=catalog.find(x=>x.id===id);if(!d){d={id,name,sectionId:null,fields:Hybrid.presets[id]||['weightKg','reps'],distanceUnit:'m',volumeEnabled:false,bodyweight:Hybrid.bodyweightIds.includes(id),equipment:Hybrid.equipment[id]||'',favorite:false,variants:[]};catalog.push(d);saveCatalog()}return d}
 function visible(d){return d.fields.filter(k=>keys.includes(k))}
 function makeRecord(source){const r={id:uid(),note:source?.note||''};keys.forEach(k=>{if(source?.[k]!==undefined&&source[k]!=='')r[k]=source[k]});for(const key of ['weightBasis','bodyweightMode','sets'])if(source?.[key])r[key]=source[key];return r}
@@ -1247,6 +1342,7 @@ function renderBlockTimer(){
  if(!currentBlock)return;renderWorkspaceBlocks();const section=sections.find(s=>s.id===currentBlock);$('#block-title').textContent=section.title;$('#block-workspace').dataset.section=currentBlock;$('#timer-toggle').disabled=!ready||busy||!!editingWorkoutId||needsTimerRecovery();$('#manual-time').disabled=!ready||busy||(!editingWorkoutId&&needsTimerRecovery());$('#manual-time').setCustomValidity('');$('#manual-time').value=model.formatDuration(timerBlockTotal(currentBlock));updateTimerDisplay();
 }
 function updateTimerDisplay(){
+ intervalUI.refresh();
  const view=timerView(),activeBlock=activeTimerBlock(view);
  const total=$('#workout-clock');
  const lifecycle=!editingWorkoutId&&draft.lifecycle;
@@ -1411,16 +1507,18 @@ async function finish(){
  if(!ready||busy||compactEntries.get(draft)?.saving||(!count(draft)&&!(draft.groups||[]).length&&!Hybrid.timing.has(draft)))return;
  if(!editingWorkoutId&&(needsTimerRecovery()||guardTimerClock()))return;
  const invalid=[...document.querySelectorAll('#today-view input')]
-  .find(input=>!input.closest('.pending-record,#compact-entry')&&!input.checkValidity());
+  .find(input=>!input.closest('.pending-record,#compact-entry,#interval-workspace')&&!input.checkValidity());
  if(invalid){invalid.reportValidity();return}
  if(compactEntries.get(draft)?.edits.size&&!confirm('В панели быстрого ввода есть незаписанные значения. Завершить тренировку без них?'))return;
  const editingId=editingWorkoutId,pending=model.pendingCount(draft);
- let workout,finishCheckpoint;
+ let workout,finishCheckpoint,intervalEvents;
  try{
   let actual=model.actualize(draft);
   if(!editingId&&timerSession.controlled(actual)){
    const sample=timerSample();
-   actual=timerSession.transition(actual,workoutTimer,'finishWorkout',null,sample,uid).workout;
+   const change=timerSession.transition(actual,workoutTimer,'finishWorkout',null,sample,uid);
+   actual=change.workout;
+   intervalEvents=change.intervalEvents;
    if(workoutTimer)finishCheckpoint=timerSession.checkpoint(draft,workoutTimer,sample).workout;
   }else if(!timerSession.controlled(actual))Hybrid.timing.stopAll(actual);
   if(pending){
@@ -1442,6 +1540,7 @@ async function finish(){
   toast('Добавь результат или заметку.');return
  }
  const owner=ready;
+ let committedEvents;
  stagedTimerDraft=finishCheckpoint??null;
  setBusy(true);
  try{
@@ -1459,12 +1558,13 @@ async function finish(){
     if(!adoptLoadedState(await db.read().catch(failedStorageRead)))return;
    }else{
     history.push(workout);draft=model.empty();workoutTimer=null;
+    committedEvents=intervalEvents;
    }
    toast('Тренировка сохранена.');$('#toast').firstChild.classList.add('toast-completion');
   }
   renderToday();storageOK();switchView('history');
  }catch(error){storageError(error)}
- finally{stagedTimerDraft=null;setBusy(false)}
+ finally{stagedTimerDraft=null;setBusy(false,committedEvents)}
 }
 const fullBackup=Hybrid.fullBackup;
 let upgradeCandidate;
@@ -1747,7 +1847,7 @@ setBusy(true);renderToday();db.open({protocol:4}).then(async()=>{let data=await 
 if(older.length){
  if(!editableSnapshot(data))return;
  if(db.version()!==2||older.some(w=>w.schemaVersion!==undefined&&w.schemaVersion!==1))throw Error('Версия записи не поддерживается.');
- const snapshot={migratedAt:new Date().toISOString(),history:data.history,draft:data.draft},migrated=data.history.map(w=>[2,3].includes(w.schemaVersion)?w:model.legacy(w,true)),next=data.draft?([2,3].includes(data.draft.schemaVersion)?data.draft:model.legacy(data.draft)):null;applyLoadedData({...data,history:migrated,draft:next});await db.migrate(migrated,next,snapshot,data.revision);data=await db.read();toast('Старая история перенесена.')}if(!adoptLoadedState(data))return;await renderConflictCopies();if(!ready)return;renderToday();renderTemplates();storageOK();setBusy(false);reflectUpgrade();if(data.backup)$('#backup-info').textContent='Последний экспорт: '+new Date(data.backup).toLocaleString('ru-RU')}).catch(e=>{setBusy(false);storageError(e)});setupWorker();
+ const snapshot={migratedAt:new Date().toISOString(),history:data.history,draft:data.draft},migrated=data.history.map(w=>[2,3].includes(w.schemaVersion)?w:model.legacy(w,true)),next=data.draft?([2,3].includes(data.draft.schemaVersion)?data.draft:model.legacy(data.draft)):null;applyLoadedData({...data,history:migrated,draft:next});await db.migrate(migrated,next,snapshot,data.revision);data=await db.read();toast('Старая история перенесена.')}if(!adoptLoadedState(data))return;await renderConflictCopies();if(!ready)return;if(!editingWorkoutId&&draft.intervalRuns?.at(-1)&&draft.intervalRuns.at(-1).status!=='finished')currentBlock='anaerobic';renderToday();renderTemplates();storageOK();setBusy(false);reflectUpgrade();if(data.backup)$('#backup-info').textContent='Последний экспорт: '+new Date(data.backup).toLocaleString('ru-RU')}).catch(e=>{setBusy(false);storageError(e)});setupWorker();
 $('#clear-draft').onclick=async()=>{if(editingWorkoutId){cancelWorkoutEdit();return}if(!ready||busy||writeBlocked||!confirm('Очистить черновик?'))return;const next=model.empty();setBusy(true);try{await enqueue(()=>db.draft(next));draft=next;loadDraftTimer();renderToday();storageOK()}catch(error){storageError(error)}finally{setBusy(false)}};
 window.addEventListener('hybrid-db-closed',()=>storageError(new Error('Хранилище обновлено в другой вкладке. Скачай локальную копию перед закрытием страницы.')));
 })();

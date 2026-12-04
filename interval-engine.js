@@ -32,8 +32,12 @@
     const mode = ownValue(inputConfig, 'mode');
     if (mode !== 'sequential' && mode !== 'circular') return null;
     const circular = mode === 'circular';
-    const config = readFields(inputConfig, circular ? ['mode', 'exercises', 'rounds'] : ['mode', 'exercises']);
+    const configKeys = circular ? ['mode', 'exercises', 'rounds'] : ['mode', 'exercises'];
+    if (Object.hasOwn(inputConfig, 'transitionMs')) configKeys.push('transitionMs');
+    const config = readFields(inputConfig, configKeys);
     if (!config || config.mode !== mode) return null;
+    const transitionMs = configKeys.includes('transitionMs') ? config.transitionMs : 0;
+    if (!integer(transitionMs)) return null;
     const input = config.exercises;
     const count = Array.isArray(input) ? ownValue(input, 'length') : 0;
     if (!integer(count) || count === 0 || count > maxWorkPhases) return null;
@@ -62,9 +66,10 @@
       const { exerciseId, workMs } = exercises[exerciseIndex];
       const target = { exerciseId, exerciseIndex, round };
       if (previous !== null) {
-        const { restMs } = exercises[previous.exerciseIndex];
+        const changing = previous.exerciseIndex !== exerciseIndex;
+        const restMs = exercises[previous.exerciseIndex].restMs + (changing ? transitionMs : 0);
         if (restMs > 0) add('rest', restMs, previous);
-        if (previous.exerciseIndex !== exerciseIndex) add('transition', 0, target);
+        if (changing) add('transition', 0, target);
       }
       add('work', workMs, target);
       previous = target;
@@ -78,7 +83,7 @@
         for (let round = 1; round <= exercise.rounds; round++) addWork(index, round);
       }
     }
-    return Object.freeze(phases);
+    return phases.every(phase => integer(phase.durationMs)) ? Object.freeze(phases) : null;
   }
 
   // Only runtime state is accepted. A gap is an explicit observation that time
@@ -134,6 +139,13 @@
       sessionToken: state.sessionToken, phaseRevision: state.phaseRevision, globalRevision: state.globalRevision,
       phase, phaseStarted: state.phaseStarted, confirmedElapsedMs: state.elapsedMs, remainingMs,
       due: state.status === 'running' && nowMs - state.lastNowMs >= remainingMs }, error: null };
+  }
+
+  // The host can hold observation while a snapshot is being saved. Opening
+  // that gate establishes a fresh sample without consuming time or a command.
+  function reanchor(state, nowMs) {
+    if (!issued.has(state) || state.status !== 'running' || timeError(state, nowMs)) return null;
+    return nowMs === state.lastNowMs ? state : issue({ ...state, lastNowMs: nowMs });
   }
 
   function readCommand(command) {
@@ -239,5 +251,5 @@
   }
 
   globalThis.Hybrid ??= {};
-  Hybrid.intervalEngine = Object.freeze({ create, restorePaused, transition, project });
+  Hybrid.intervalEngine = Object.freeze({ create, restorePaused, transition, project, reanchor });
 })();

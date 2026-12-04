@@ -1008,3 +1008,79 @@ body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:v
 .movement-pattern small,.pattern-exercises span{font-size:11px;color:var(--muted)}
 .pattern-exercises{list-style:none;padding:0;margin:0 0 7px}
 .pattern-exercises li{display:grid;gap:3px;padding-block:7px;border-top:1px solid var(--glass-line)}
+
+/* E · intervals */
+#interval-workspace{margin:8px 0 12px}
+#interval-setup,.interval-stage,.interval-totals,#interval-measure{padding:16px}
+.interval-heading,.interval-stage-top,.interval-row-actions{
+ display:flex;align-items:center;justify-content:space-between;gap:8px
+}
+.interval-heading h3,.interval-stage h3{margin:0;letter-spacing:-.025em}
+.interval-heading h3{font-size:23px}
+#interval-workspace label{display:grid;min-width:0;gap:4px;color:var(--muted);font-size:13px}
+#interval-workspace label[hidden]{display:none}
+#interval-workspace :is(input:not([type=checkbox]),select){
+ width:100%;min-width:0;min-height:44px;padding:8px;color:var(--ink);background:var(--titanium);
+ border:1px solid var(--glass-line);border-radius:var(--radius);font:inherit;font-size:16px
+}
+#interval-workspace :is(button,input,select,summary):focus-visible{outline:2px solid var(--e-main);outline-offset:3px}
+#interval-workspace :is(button,summary){min-height:44px}
+#interval-workspace .interval-sound{display:flex;align-items:center;min-height:44px;gap:8px;color:var(--ink)}
+.interval-sound input{accent-color:var(--e-main);width:18px;height:18px;margin:0}
+.interval-settings,.interval-row,.interval-actions{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.interval-settings label:first-child:has(#interval-mode),#interval-rounds-field{grid-column:1/-1}
+.interval-hint{margin:8px 0 12px;font-size:12px;color:var(--muted)}
+.interval-row{
+ margin:0 0 12px;padding:8px 12px 4px;min-width:0;
+ background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius)
+}
+.interval-row legend{padding-inline:4px;color:var(--ink);font-size:13px;font-weight:650}
+.interval-row label:has(select),.interval-row-actions{grid-column:1/-1}
+.interval-row-actions{justify-content:flex-end}
+#interval-start,#interval-new,#interval-toggle{background:var(--e-main);color:var(--titanium)}
+#interval-workspace .primary:disabled{background:var(--glass);color:var(--muted)}
+#interval-start{display:block;width:100%;min-height:52px}
+#interval-session{--phase-tonal:var(--e-main)}
+#interval-session:is([data-phase=rest],[data-phase=transition],[data-status=paused],[data-status=recoveryRequired]){
+ --phase-tonal:var(--e-sub)
+}
+.interval-stage{
+ background:radial-gradient(ellipse at 50% 24%,color-mix(in srgb,var(--phase-tonal) 12%,transparent),transparent 72%),
+  var(--titanium-raised);
+ border-color:color-mix(in srgb,var(--phase-tonal) 27%,var(--glass-line))
+}
+#interval-phase{margin:0;color:var(--phase-tonal);font-size:13px;font-weight:750;letter-spacing:.015em}
+#interval-mute{color:var(--muted);font-size:12px;text-align:right;padding-inline:0}
+#interval-time{
+ margin:14px 0 4px;text-align:center;color:var(--phase-tonal);
+ font-size:clamp(64px,19vw,124px);font-weight:760;font-variant-numeric:tabular-nums;letter-spacing:-.075em;line-height:1
+}
+.interval-stage h3{text-align:center;font-size:clamp(20px,5.5vw,30px);overflow-wrap:anywhere}
+#interval-next{min-height:36px;margin:4px 0 0;text-align:center;color:var(--muted);font-size:13px;line-height:18px}
+.interval-progress{display:grid;gap:6px;margin-top:20px}
+.interval-progress progress{appearance:none;width:100%;height:5px;border:0;border-radius:4px;background:var(--glass);overflow:hidden}
+.interval-progress progress::-webkit-progress-bar{background:var(--glass)}
+.interval-progress progress::-webkit-progress-value{background:var(--phase-tonal)}
+.interval-progress progress::-moz-progress-bar{background:var(--phase-tonal)}
+.interval-actions{margin-top:8px}
+.interval-actions > button{min-height:52px;font-weight:700}
+#interval-finish,#interval-new{grid-column:1/-1}
+.interval-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+.interval-totals dt{color:var(--muted);font-size:12px}
+.interval-totals dd{margin:4px 0 0;color:var(--e-main);font-size:20px;font-weight:730;font-variant-numeric:tabular-nums}
+.interval-totals div+div dd{color:var(--e-sub)}
+#interval-measure{padding-block:0}
+#interval-measure summary{align-content:center;cursor:pointer;font-size:14px}
+#interval-measure-form{display:grid;gap:8px;padding-bottom:12px}
+#interval-measure-status{margin:0;color:var(--muted);font-size:13px}
+#interval-measure-status:empty{display:none}
+#block-workspace[data-interval-focus] > :is(.block-clock,#workout-exercise-choice,#workout-previous,#block-reminder,.group-panel,#compact-entry){
+ display:none
+}
+#today-view:has(#block-workspace[data-interval-focus]:not([hidden])) > :is(.session-bar,#workout-clock){display:none}
+@media(min-width:650px){
+ .interval-settings:has(#interval-mode){grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr))}
+ .interval-settings label:first-child:has(#interval-mode),#interval-rounds-field{grid-column:auto}
+ .interval-row{grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr));align-items:end}
+ .interval-row label:has(select){grid-column:auto}
+}
