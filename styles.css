@@ -1084,3 +1084,81 @@ body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:v
  .interval-row{grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr));align-items:end}
  .interval-row label:has(select){grid-column:auto}
 }
+
+/* F · treadmill */
+#running-workspace{
+ --focus-color:var(--f-main);
+ --run-tone:var(--f-main);
+ margin:8px 0 16px;
+ font-variant-numeric:tabular-nums
+}
+#running-session[data-status="paused"],#running-session[data-status="recoveryRequired"]{
+ --run-tone:var(--f-sub)
+}
+.running-console{padding:clamp(16px,4vw,32px)}
+.running-console h3{margin:0;font-size:clamp(20px,5vw,28px);letter-spacing:-.03em}
+#running-setup{
+ display:grid;justify-items:center;gap:12px;padding-block:clamp(24px,6vw,48px);
+ text-align:center
+}
+#running-workspace label,.running-caption{color:var(--muted);font-size:13px;font-weight:600}
+.running-caption{margin:8px 0 0}
+#running-workspace input{
+ display:block;width:100%;min-width:0;min-height:48px;padding:8px 12px;color:var(--ink);
+ background:var(--titanium);border:1px solid var(--glass-line);border-radius:var(--radius);
+ font-size:16px
+}
+#running-workspace #running-start-speed{
+ width:min(100%,220px);min-height:76px;text-align:center;color:var(--f-main);
+ font-size:clamp(32px,10vw,52px);font-weight:730;letter-spacing:-.04em
+}
+#running-workspace .primary{min-height:52px}
+#running-start{width:min(100%,300px);margin-top:4px}
+#running-session > .running-console:first-child{
+ text-align:center;border-color:color-mix(in srgb,var(--run-tone) 28%,var(--glass-line));
+ background:radial-gradient(ellipse at 50% 12%,color-mix(in srgb,var(--run-tone) 12%,transparent),transparent 74%),
+  var(--titanium-raised)
+}
+#running-state{color:var(--run-tone)}
+#running-time{
+ margin:4px 0 16px;font-size:clamp(54px,17vw,120px);line-height:1;
+ font-weight:760;letter-spacing:-.07em;overflow-wrap:anywhere
+}
+#running-speed-steps,#running-actions,.running-correction-fields{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px
+}
+#running-speed-steps{grid-template-columns:repeat(4,minmax(0,1fr))}
+#running-speed-steps button{
+ min-height:56px;padding:8px 2px;color:var(--f-main);font-size:clamp(16px,5vw,24px);font-weight:730
+}
+#running-speed-steps button:not(:disabled):hover{background:color-mix(in srgb,var(--f-main) 20%,var(--glass))}
+#running-workspace button:not(:disabled):active{opacity:.78}
+.running-metrics{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 8px;
+ margin:20px 0 0
+}
+.running-metrics dt{color:var(--muted);font-size:12px}
+.running-metrics dd{margin:4px 0 0;font-size:clamp(17px,5vw,30px);font-weight:720;overflow-wrap:anywhere}
+#running-distance{color:var(--f-sub)}
+#running-actions,#running-correction{margin-top:8px}
+#running-actions button{min-height:56px;padding-inline:8px}
+#running-session[data-status="paused"] #running-toggle{background:var(--f-sub)}
+.running-correction-fields{margin:12px 0}
+.running-correction-fields label{display:grid;align-content:space-between;gap:4px}
+#running-save-state,#running-incomplete,#running-wait{
+ margin:8px 0 0;color:var(--muted);font-size:13px
+}
+#running-save-state:empty{display:none}
+#running-new{min-height:44px}
+#block-workspace[data-running-focus] > :is(.block-clock,#workout-exercise-choice,#workout-previous,#block-reminder,.group-panel,#compact-entry){
+ display:none
+}
+#block-workspace:has(#running-workspace:not([hidden])) .w3-clock-label{
+ display:block;color:var(--muted);font-size:12px
+}
+#today-view:has(#block-workspace[data-running-focus]:not([hidden])) > :is(.session-bar,#workout-clock){display:none}
+#today-view:has(#block-workspace:not([hidden]) #running-session:not([hidden]):is([data-status="running"],[data-status="paused"],[data-status="recoveryRequired"])) >
+ :is(.finish-card,.session-note,.session-tools){display:none}
+@media(min-width:650px){
+ .running-metrics:has(#running-speed-metric:not([hidden])){grid-template-columns:repeat(4,minmax(0,1fr))}
+}

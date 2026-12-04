@@ -30,6 +30,7 @@
   <script src="./backup.js" defer></script>
   <script src="./full-backup.js" defer></script>
   <script src="./interval-view.js" defer></script>
+  <script src="./running-view.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -128,6 +129,51 @@
             </details>
           </div>
           <p id="interval-error" class="error-text" role="alert" hidden></p>
+        </section>
+        <section id="running-workspace" aria-label="Бег на дорожке" hidden>
+          <form id="running-setup" class="running-console workout-surface">
+            <h3>Бег на дорожке</h3>
+            <label for="running-start-speed">Начальная скорость, км/ч</label>
+            <input id="running-start-speed" type="text" inputmode="decimal" required value="8">
+            <button type="submit" class="primary" id="running-start">Начать бег</button>
+          </form>
+          <div id="running-session" hidden>
+            <div class="running-console workout-surface">
+              <h3 id="running-state" role="status" tabindex="-1"></h3>
+              <p class="running-caption">Активное время</p>
+              <p id="running-time" role="timer" aria-label="Активное время"></p>
+              <div id="running-speed-steps" aria-label="Изменить скорость, км/ч" role="group">
+                <button type="button" class="secondary" data-delta="-0.5" aria-label="Уменьшить скорость на 0,5 км/ч">−0,5</button>
+                <button type="button" class="secondary" data-delta="-0.1" aria-label="Уменьшить скорость на 0,1 км/ч">−0,1</button>
+                <button type="button" class="secondary" data-delta="0.1" aria-label="Увеличить скорость на 0,1 км/ч">+0,1</button>
+                <button type="button" class="secondary" data-delta="0.5" aria-label="Увеличить скорость на 0,5 км/ч">+0,5</button>
+              </div>
+              <dl class="running-metrics">
+                <div id="running-speed-metric"><dt>Скорость</dt><dd id="running-speed"></dd></div>
+                <div><dt>Расчётная дистанция</dt><dd id="running-distance"></dd></div>
+                <div><dt>Средняя скорость</dt><dd id="running-average"></dd></div>
+                <div><dt>Средний темп</dt><dd id="running-pace"></dd></div>
+              </dl>
+              <p id="running-incomplete" hidden>Показаны данные за подтверждённое время.</p>
+            </div>
+            <div id="running-actions">
+              <button id="running-toggle" class="primary" type="button">Пауза</button>
+              <button id="running-finish" class="secondary" type="button">Завершить бег</button>
+            </div>
+            <form id="running-correction" class="running-console workout-surface" hidden>
+              <h3>Поправки к результату</h3>
+              <p class="running-caption">Пустое поле оставляет расчётное значение.</p>
+              <div class="running-correction-fields">
+                <label>Время (мин:сек или секунды)<input id="running-correct-time" type="text" inputmode="decimal"></label>
+                <label>Дистанция, м<input id="running-correct-distance" type="text" inputmode="decimal"></label>
+              </div>
+              <button id="running-save" class="primary" type="submit">Сохранить поправки</button>
+              <p id="running-save-state" role="status"></p>
+            </form>
+            <button id="running-new" class="text-button" type="button" hidden>Новая пробежка</button>
+          </div>
+          <p id="running-wait" role="status" hidden>Сохраняем…</p>
+          <p id="running-error" class="error-text" role="alert" hidden></p>
         </section>
         <section class="block-clock" aria-label="Таймер блока">
           <div class="timer-row">

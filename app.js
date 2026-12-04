@@ -432,6 +432,22 @@ const intervalUI=Hybrid.createIntervalView({
  measurementProfile:intervalMeasurementProfile,
  measure:saveIntervalMeasurement
 });
+const runningUI=Hybrid.createRunningView({
+ read:Hybrid.running.read,
+ command:Hybrid.running.command,
+ snapshot:()=>{
+  const joined=draft.runningVersion===1;
+  const visible=currentBlock==='endurance'&&!editingWorkoutId&&supportsTimers()&&(joined||!draft.runningRuns);
+  const enabled=!!ready&&!busy&&!writeBlocked;
+  return {visible,enabled,run:joined?draft.runningRuns.at(-1):null,
+   recoveryRequired:needsTimerRecovery(),
+   view:visible&&enabled&&!runningPageSuspended?timerSession.runningView(draft,workoutTimer,timerSample()):null};
+ }
+});
+const runningLockSiblings=[
+ ...$('#today-view').children,
+ ...$('#block-workspace').children
+].filter(node=>node.id!=='block-workspace'&&node.id!=='running-workspace');
 function changeBlockTimer(command='toggle'){
  if(!ready||busy||!currentBlock||editingWorkoutId||needsTimerRecovery())return;
  if(!supportsTimers()){
@@ -515,16 +531,21 @@ function setBusy(v,intervalEvents){
  busy=v;
  if(intervalEvents&&ready&&!needsTimerRecovery(activeDraft()))intervalUI.publish(intervalEvents);
  const locked=v||!ready;
- document.querySelectorAll('main .view,.dock-shell,.data-link').forEach(node=>node.inert=locked);
+ const keepRunningControls=v&&!!ready&&!writeBlocked&&runningUI.pending()&&currentBlock==='endurance';
+ document.querySelectorAll('main .view,.dock-shell,.data-link').forEach(node=>{
+  node.inert=locked&&!(keepRunningControls&&node.id==='today-view');
+ });
+ runningLockSiblings.forEach(node=>node.inert=keepRunningControls);
  if(locked){
   $('#training-dock').disabled=true;
   document.querySelectorAll('#today-view input,#today-view textarea,#today-view select,#today-view button,#data-view button,#import-file,#confirm-import').forEach(e=>{
-   if(!e.closest('#interval-workspace'))e.disabled=true;
+   if(!e.closest('#interval-workspace,#running-workspace'))e.disabled=true;
   });
   if(workoutTimer?.interval||!ready)intervalUI.refresh();
+  runningUI.refresh();
  }else{
   document.querySelectorAll('#today-view button,#data-view button,#confirm-import').forEach(e=>{
-   if(!e.closest('#interval-workspace'))e.disabled=false;
+   if(!e.closest('#interval-workspace,#running-workspace'))e.disabled=false;
   });
   renderToday();renderTemplates();
   $('#workout-date').disabled=false;$('#workout-note').disabled=false;$('#import-file').disabled=false;
@@ -1374,6 +1395,7 @@ function renderBlockTimer(){
 }
 function updateTimerDisplay(){
  intervalUI.refresh();
+ runningUI.refresh();
  const view=timerView(),activeBlock=activeTimerBlock(view);
  const total=$('#workout-clock');
  const lifecycle=!editingWorkoutId&&draft.lifecycle;
@@ -1538,8 +1560,10 @@ async function finish(){
  if(!ready||busy||compactEntries.get(draft)?.saving||(!count(draft)&&!(draft.groups||[]).length&&!Hybrid.timing.has(draft)))return;
  if(!editingWorkoutId&&(needsTimerRecovery()||guardTimerClock()))return;
  const invalid=[...document.querySelectorAll('#today-view input')]
-  .find(input=>!input.closest('.pending-record,#compact-entry,#interval-workspace')&&!input.checkValidity());
+  .find(input=>!input.closest('.pending-record,#compact-entry,#interval-workspace,#running-workspace')&&!input.checkValidity());
  if(invalid){invalid.reportValidity();return}
+ if(!editingWorkoutId&&draft.runningVersion===1&&runningUI.hasEdits(draft.runningRuns.at(-1))&&
+    !confirm('Завершить тренировку без несохранённых поправок к пробежке?'))return;
  if(compactEntries.get(draft)?.edits.size&&!confirm('В панели быстрого ввода есть незаписанные значения. Завершить тренировку без них?'))return;
  const editingId=editingWorkoutId,pending=model.pendingCount(draft);
  let workout,finishCheckpoint,intervalEvents;
@@ -1893,7 +1917,12 @@ setBusy(true);renderToday();db.open({protocol:5}).then(async()=>{let data=await 
 if(older.length){
  if(!editableSnapshot(data))return;
  if(db.version()!==2||older.some(w=>w.schemaVersion!==undefined&&w.schemaVersion!==1))throw Error('Версия записи не поддерживается.');
- const snapshot={migratedAt:new Date().toISOString(),history:data.history,draft:data.draft},migrated=data.history.map(w=>[2,3].includes(w.schemaVersion)?w:model.legacy(w,true)),next=data.draft?([2,3].includes(data.draft.schemaVersion)?data.draft:model.legacy(data.draft)):null;applyLoadedData({...data,history:migrated,draft:next});await db.migrate(migrated,next,snapshot,data.revision);data=await db.read();toast('Старая история перенесена.')}if(!adoptLoadedState(data))return;await renderConflictCopies();if(!ready)return;if(!editingWorkoutId&&draft.intervalRuns?.at(-1)&&draft.intervalRuns.at(-1).status!=='finished')currentBlock='anaerobic';renderToday();renderTemplates();storageOK();setBusy(false);reflectUpgrade();if(data.backup)$('#backup-info').textContent='Последний экспорт: '+new Date(data.backup).toLocaleString('ru-RU')}).catch(e=>{setBusy(false);storageError(e)});setupWorker();
+ const snapshot={migratedAt:new Date().toISOString(),history:data.history,draft:data.draft},migrated=data.history.map(w=>[2,3].includes(w.schemaVersion)?w:model.legacy(w,true)),next=data.draft?([2,3].includes(data.draft.schemaVersion)?data.draft:model.legacy(data.draft)):null;applyLoadedData({...data,history:migrated,draft:next});await db.migrate(migrated,next,snapshot,data.revision);data=await db.read();toast('Старая история перенесена.')}if(!adoptLoadedState(data))return;await renderConflictCopies();if(!ready)return;if(!editingWorkoutId){
+ const run=draft.runningVersion===1&&draft.runningRuns.at(-1),interval=draft.intervalRuns?.at(-1);
+ if(draft.lifecycle?.activeBlock==='endurance'&&run)currentBlock='endurance';
+ else if(interval&&interval.status!=='finished')currentBlock='anaerobic';
+ else if(run)currentBlock='endurance';
+}renderToday();renderTemplates();storageOK();setBusy(false);reflectUpgrade();if(data.backup)$('#backup-info').textContent='Последний экспорт: '+new Date(data.backup).toLocaleString('ru-RU')}).catch(e=>{setBusy(false);storageError(e)});setupWorker();
 $('#clear-draft').onclick=async()=>{if(editingWorkoutId){cancelWorkoutEdit();return}if(!ready||busy||writeBlocked||!confirm('Очистить черновик?'))return;const next=model.empty();setBusy(true);try{await enqueue(()=>db.draft(next));draft=next;loadDraftTimer();renderToday();storageOK()}catch(error){storageError(error)}finally{setBusy(false)}};
 window.addEventListener('hybrid-db-closed',()=>storageError(new Error('Хранилище обновлено в другой вкладке. Скачай локальную копию перед закрытием страницы.')));
 })();
