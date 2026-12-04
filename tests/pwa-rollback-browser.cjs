@@ -108,9 +108,18 @@ async function assertOffline(context, page, origin, shell, expected) {
   await page.locator('[data-view=history]').click();
   await page.locator('.history-card[data-workout="shell-history"]').waitFor({ state: 'visible' });
   await page.locator('[data-view=stats]').click();
+  if (await page.locator('#stats-week-panel').count()) {
+    await page.locator('#stats-exercises-panel > summary').click();
+    await page.locator('[data-lab-block=upper]').click();
+  }
   await page.locator('#stats-exercise').selectOption('pullup');
-  await page.locator('#stats-view .chart-settings summary').click();
-  await page.locator('#exercise-period').selectOption('all');
+  if (!await page.locator('#stats-week-panel').count()) {
+    await page.locator('#stats-view .chart-settings summary').click();
+    await page.locator('#exercise-period').selectOption('all');
+  } else {
+    await page.locator('[data-lab-period=year]').click();
+    await page.locator('#stats-metric').selectOption('reps');
+  }
   await page.locator('#stats-graph .chart-point').waitFor({ state: 'visible' });
   const assets = digests(shell, origin);
   const loaded = await page.evaluate(async urls => Promise.all(urls.map(async url => {

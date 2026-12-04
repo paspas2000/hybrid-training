@@ -28,7 +28,7 @@
    if (bases.size > 1) delete metrics.weightKgMax;
    // The existing volume calculation is comparable only for a known total weight.
    if(records.some(record=>has(record,'weightKg')&&has(record,'reps')&&record._basis!=='total'))delete metrics.volume;
-   if(id==='burpee'){const reps=records.filter(r=>has(r,'reps')).map(r=>Number(r.reps));if(reps.length){metrics.repsMax=Math.max(...reps);metrics.repsMin=Math.min(...reps);allowed.push('repsMax','repsMin')}}
+   if(id==='burpee'){const reps=records.filter(r=>has(r,'reps')).map(r=>Number(r.reps));if(reps.length){metrics.repsMax=reps.reduce((max,value)=>Math.max(max,value),-Infinity);metrics.repsMin=reps.reduce((min,value)=>Math.min(min,value),Infinity);allowed.push('repsMax','repsMin')}}
    if(id==='farmer'){
     const valid=records.filter(r=>has(r,'weightKg')&&has(r,'distanceM'));
     const totalWeight=r=>{if(r._basis==='total')return Number(r.weightKg);const m=/^implement:(\d+):/.exec(r._basis);return m?Number(r.weightKg)*Number(m[1]):null};

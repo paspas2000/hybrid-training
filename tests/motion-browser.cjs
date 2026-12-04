@@ -108,6 +108,8 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
     assert.deepEqual(await page.locator('.view:visible').evaluateAll(views=>views.map(view=>view.id)),[name+'-view'],motion+' · '+name);
     assert.equal(await page.locator('[aria-current="page"][data-view]').getAttribute('data-view'),name);
     if(name==='stats'){
+     if(!await page.locator('#stats-exercises-panel').evaluate(node=>node.open))await page.locator('#stats-exercises-panel > summary').click();
+     await page.locator('[data-lab-block=lower]').click();
      assert(await graph.isVisible());
      const chartDuration=await duration('#stats-graph svg');
      if(motion==='reduce')assert(chartDuration<=1);

@@ -1207,3 +1207,15 @@ body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:v
  .weekly-goal-input{grid-template-columns:minmax(0,1.5fr) minmax(80px,1fr) 44px}
  .weekly-goal-input label:first-child{grid-column:1/-1}
 }
+
+.analytics-week-nav{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;text-align:center;gap:8px;margin-bottom:16px}
+.analytics-week-nav button{min-height:44px;font-size:22px}
+.analytics-values{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:12px;margin:12px 0 16px}
+.analytics-value{display:grid;gap:4px}.analytics-value span,.analytics-goal span,.analytics-goal small{font-size:12px;color:var(--muted)}
+.analytics-value strong{font-size:21px;font-variant-numeric:tabular-nums}
+.analytics-bars{display:grid;gap:10px;margin:18px 0}.analytics-bar>div:first-child{display:flex;justify-content:space-between;gap:12px;font-size:13px}
+.analytics-bar-track{height:5px;margin-top:5px;border-radius:4px;background:var(--line);overflow:hidden}.analytics-bar-fill{height:100%;background:var(--block-color);border-radius:4px}
+.analytics-goals{display:grid;gap:10px}.analytics-goals h3{margin:8px 0 0}.analytics-goal{display:grid;gap:4px}
+.analytics-activity{margin-top:16px}.analytics-activity>summary{cursor:pointer}.analytics-protocol{display:grid;gap:5px;margin:12px 0;font-size:13px;color:var(--muted)}
+
+.analytics-week-nav button{background:var(--titanium-raised);border:1px solid var(--glass-line);color:var(--ink)}

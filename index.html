@@ -27,6 +27,7 @@
   <script src="./history-facts.js" defer></script>
   <script src="./weekly-plan.js" defer></script>
   <script src="./weekly-storage.js" defer></script>
+  <script src="./analytics.js" defer></script>
   <script src="./weekly-view.js" defer></script>
   <script src="./history-view.js" defer></script>
   <script src="./stats-view.js" defer></script>
@@ -257,8 +258,23 @@
       <div id="history-list"></div>
     </section>
     <section id="stats-view" class="view" aria-labelledby="stats-title" hidden><h1 id="stats-title">Статистика</h1>
-      <details class="stats-section" id="stats-exercises-panel" open>
-        <summary>Упражнения</summary>
+      <details class="stats-section" id="stats-week-panel" open>
+        <summary>Недельный обзор</summary><div class="stats-body">
+          <div class="analytics-week-nav"><button type="button" id="analytics-prev" aria-label="Предыдущая неделя">‹</button><strong id="analytics-week-title"></strong><button type="button" id="analytics-next" aria-label="Следующая неделя">›</button></div>
+          <div id="analytics-week"></div>
+          <details class="analytics-activity" id="stats-activity-panel"><summary>Календарь активности</summary><p id="activity-recent"></p><div class="activity-scroll"><div id="activity-grid" class="activity-grid" role="group" aria-label="Активность по дням. Стрелки переключают даты, Home и End переходят к началу и концу карты."></div></div><p id="activity-date" class="chart-caption" role="status"></p><p id="activity-average" class="chart-caption"></p></details>
+      <details class="stats-section" id="stats-frequency-panel"><summary>Частота упражнений</summary><div class="stats-body"><div class="frequency-columns" aria-hidden="true"><span>Упражнение</span><span>Тренировок за 4 недели</span></div><div id="exercise-frequency"></div></div></details>
+      <details class="stats-section" id="stats-patterns-panel">
+        <summary>Двигательные паттерны</summary>
+        <div class="stats-body">
+          <p class="chart-caption">Покрытие за последние 28 дней. Одно упражнение может относиться к нескольким паттернам.</p>
+          <div id="movement-patterns" class="movement-patterns"></div>
+        </div>
+      </details>
+      <details class="stats-section" id="stats-workout-panel"><summary>Время по блокам</summary><div class="stats-body"><label>Тренировка<select id="stats-workout"></select></label><label id="workout-period-label">Период<select id="workout-period"><option value="week">Неделя</option><option value="month">Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all" selected>Всё время</option></select></label><div id="workout-stats"></div></div></details>
+        </div></details>
+      <details class="stats-section" id="stats-exercises-panel">
+        <summary>Прогресс упражнений</summary>
         <div class="stats-body performance-lab">
           <div class="lab-controls">
             <div class="lab-periods" role="group" aria-label="Период">
@@ -282,28 +298,18 @@
               <select id="stats-metric" aria-label="Показатель графика"></select>
             </div>
           </div>
+          <label class="analytics-protocol">Протокол<select id="stats-protocol" aria-label="Сопоставимый протокол"></select></label>
           <div id="stats-graph"></div>
           <p id="exercise-unit" class="chart-caption"></p>
           <div id="exercise-metrics" class="exercise-metrics" aria-label="Другие показатели"></div>
           <details class="chart-settings"><summary>Настройки графика</summary>
-            <select id="exercise-period" aria-label="Другой период"><option value="">Другой период</option><option value="half">6 месяцев</option><option value="all">Всё время</option></select>
+            <select id="exercise-period" aria-label="Другой период" hidden><option value="">Другой период</option><option value="half">6 месяцев</option><option value="all">Всё время</option></select>
             <label>Поиск<input id="stats-search" type="search" placeholder="Название упражнения"></label>
             <div class="chart-controls"><label>График<select id="chart-type"><option value="line">Линия</option><option value="bar">Столбцы</option></select></label><label>Вариант<select id="stats-variant"></select></label><label>Как указан вес<select id="stats-basis"></select></label><label id="stats-weight-label" hidden>Вес<select id="stats-weight"></select></label></div>
           </details>
           <div id="exercise-comparison" class="chart-caption"></div>
         </div>
       </details>
-      <details class="stats-section" id="stats-frequency-panel"><summary>Частота упражнений</summary><div class="stats-body"><div class="frequency-columns" aria-hidden="true"><span>Упражнение</span><span>Тренировок за 4 недели</span></div><div id="exercise-frequency"></div></div></details>
-      <details class="stats-section" id="stats-patterns-panel">
-        <summary>Двигательные паттерны</summary>
-        <div class="stats-body">
-          <p class="chart-caption">Последние 28 дней. Один подход может относиться к нескольким паттернам.</p>
-          <div id="movement-patterns" class="movement-patterns"></div>
-        </div>
-      </details>
-      <details class="stats-section" id="stats-activity-panel"><summary>Активность</summary><div class="stats-body"><p id="activity-recent"></p><div class="activity-scroll"><div id="activity-grid" class="activity-grid" role="group" aria-label="Активность по дням. Стрелки переключают даты, Home и End переходят к началу и концу карты."></div></div><p id="activity-date" class="chart-caption" role="status"></p><p id="activity-average" class="chart-caption"></p></div></details>
-      <details class="stats-section" id="stats-workout-panel"><summary>Время по блокам</summary><div class="stats-body"><label>Тренировка<select id="stats-workout"></select></label><label id="workout-period-label">Период<select id="workout-period"><option value="week">Неделя</option><option value="month">Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all" selected>Всё время</option></select></label><div id="workout-stats"></div></div></details>
-      <details class="stats-section" id="stats-trend-panel"><summary>Время по датам</summary><div class="stats-body"><div class="chart-controls"><label>Период<select id="time-period"><option value="week">Неделя</option><option value="month" selected>Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all">Всё время</option></select></label></div><p class="chart-caption">Минуты за день</p><div id="time-legend" class="chart-legend"></div><div id="time-graph"></div></div></details>
     </section>
     <section id="plan-view" class="view" aria-labelledby="plan-title" hidden>
       <header class="weekly-heading">

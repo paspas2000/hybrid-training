@@ -1,11 +1,11 @@
 'use strict';
 // Increase VERSION whenever any app-shell file changes.
-const VERSION = 'v6.1.40';
+const VERSION = 'v6.1.42';
 const STORAGE_PROTOCOLS = [4, 5];
 const PREFIX = 'hybrid-training:' + self.registration.scope + ':';
 const RECOVERY = self.location.pathname.endsWith('/recovery-service-worker.js');
 const CACHE = PREFIX + VERSION + (RECOVERY ? '-recovery' : '');
-const SHELL = ['./', './index.html', './styles.css', './data.js', './db.js', './storage-model.js', './model.js', './coach.js', './timing.js', './timer-engine.js', './interval-engine.js', './running-engine.js', './timer-session.js', './simple-stats.js', './history-facts.js', './weekly-plan.js', './weekly-storage.js', './weekly-view.js', './history-view.js', './stats-view.js', './backup.js', './full-backup.js', './app.js', './interval-view.js', './running-view.js', './recovery.html', './recovery.js', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+const SHELL = ['./', './index.html', './styles.css', './data.js', './db.js', './storage-model.js', './model.js', './coach.js', './timing.js', './timer-engine.js', './interval-engine.js', './running-engine.js', './timer-session.js', './simple-stats.js', './history-facts.js', './weekly-plan.js', './weekly-storage.js', './analytics.js', './weekly-view.js', './history-view.js', './stats-view.js', './backup.js', './full-backup.js', './app.js', './interval-view.js', './running-view.js', './recovery.html', './recovery.js', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 const ASSETS = new Set(SHELL.map(path => new URL(path, self.registration.scope).href));
 self.addEventListener('install', event => {
   // Ignore the browser's HTTP cache when a new worker warms its offline shell.

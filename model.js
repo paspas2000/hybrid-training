@@ -298,7 +298,7 @@
     });
     const values = key => records.map(r => Number(r[key])).filter((n, i) => rHas(records[i], key) && Number.isFinite(n));
     const sum = key => records.filter(r=>rHas(r,key)).reduce((n,r)=>n+Number(r[key])*setCount(r),0);
-    const max = key => Math.max(...values(key));
+    const max = key => values(key).reduce((max,value)=>Math.max(max,value),-Infinity);
     const result = { setsCount: records.reduce((n,r)=>n+setCount(r),0) };
     const outcomes = actualRecords.map(record => attemptOutcome(exercise, record));
     const successful = outcomes.reduce((sum, outcome) => sum + outcome.successful, 0);
@@ -311,7 +311,7 @@
     }
     for (const key of keys) if (values(key).length) result[key === 'weightKg' || key === 'addedWeightKg' ? key + 'Max' : key + 'Sum'] = key === 'weightKg' || key === 'addedWeightKg' ? max(key) : sum(key);
     const successfulWeights=records.filter(r=>attemptOutcome(exercise,r).successful>0&&rHas(r,'weightKg')).map(r=>Number(r.weightKg));
-    if(successfulWeights.length)result.successfulWeightKgMax=Math.max(...successfulWeights);
+    if(successfulWeights.length)result.successfulWeightKgMax=successfulWeights.reduce((max,value)=>Math.max(max,value),-Infinity);
     if(values('distanceM').length)result.distanceMMax=max('distanceM');
     const volumeRecords = records.filter(r => rHas(r, 'weightKg') && rHas(r, 'reps'));
     if (volumeRecords.length && volumeRecords.every(r => exercise.recording?exercise.recording.weight==='total':!r.weightBasis||r.weightBasis==='total')) result.volume = volumeRecords.reduce((total, r) => total + Number(r.weightKg) * Number(r.reps) * setCount(r), 0);

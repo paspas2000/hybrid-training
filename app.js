@@ -1539,7 +1539,7 @@ function showWorkoutTime(workout){
 }
 
 const statsView=Hybrid.statsView.create($('#stats-view'),{
- getHistory:()=>history,getSortedHistory:sorted,getProfiles:allProfiles,
+ getHistory:()=>history,getSortedHistory:sorted,getProfiles:allProfiles,getWeekly:()=>weeklyData,
  el,fmt,dateLabel,plural,basisNames,blockId,matches
 });
 
