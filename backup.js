@@ -30,6 +30,9 @@ function validateEditing(value, validate = model.validate){
  return{workoutId:value.workoutId,base,workout};
 }
 function validateBackup(raw){
+ if(raw?.app==='hybrid-training'&&['analytics','weekly-plans','weekly-plan'].includes(raw.kind)){
+  throw Error(raw.kind==='weekly-plan'?'Для этого файла используй импорт недельного плана.':'Этот файл предназначен для анализа или обмена. Для восстановления выбери резервную копию.');
+ }
  if(!raw||raw.app!=='hybrid-training'||![1,2,3,4,5,6,7,8].includes(raw.schemaVersion)||!Array.isArray(raw.history)||raw.history.length>10000)throw Error('Нужен JSON-экспорт «Гибрид» версии 1–8.');
  const isV3 = workout => workout?.schemaVersion === 3;
  if (raw.history.some(isV3) || isV3(raw.draft) || isV3(raw.editing?.base) || isV3(raw.editing?.workout) ||

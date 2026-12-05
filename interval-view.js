@@ -184,13 +184,9 @@
     }
 
     function populate(select, selected) {
-      const choices = entries();
       select.replaceChildren(new Option('Выбери упражнение', ''));
-      if (selected && !choices.some(entry => entry.id === selected)) {
-        select.add(new Option(nameFor(selected), selected));
-      }
-      for (const { id, name } of choices) select.add(new Option(name, id));
-      select.value = selected;
+      for (const { id, name } of entries()) select.add(new Option(name, id));
+      select.value = [...select.options].some(option => option.value === selected) ? selected : '';
     }
 
     function settings() {

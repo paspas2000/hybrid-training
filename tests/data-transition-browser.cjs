@@ -158,7 +158,7 @@ async function main() {
     await assert.rejects(old.evaluate(() => Hybrid.db.draft({ note:'stale overwrite attempt' })), /Ревизия/);
     await assert.rejects(old.evaluate(() => Hybrid.db.open({ protocol: 5 })), /версия хранилища не поддерживается/);
     assert.deepEqual((await read(page)).history, imported.history);
-    assert.equal(await page.locator('.weekly-goal .weekly-metrics dd').nth(1).textContent(), '21');
+    assert.equal(await page.locator('.weekly-goal-group .weekly-line strong').first().textContent(), '21 / 25 · 84%');
 
     await nav(page, 'today');
     await page.locator('#quick-blocks [data-section=lower]').click();

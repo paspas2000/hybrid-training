@@ -28,6 +28,7 @@
   <script src="./weekly-plan.js" defer></script>
   <script src="./weekly-storage.js" defer></script>
   <script src="./analytics.js" defer></script>
+  <script src="./analytics-export.js" defer></script>
   <script src="./weekly-view.js" defer></script>
   <script src="./history-view.js" defer></script>
   <script src="./stats-view.js" defer></script>
@@ -181,10 +182,6 @@
           <p id="running-wait" role="status" hidden>Сохраняем…</p>
           <p id="running-error" class="error-text" role="alert" hidden></p>
         </section>
-        <section class="weekly-hint workout-surface" id="weekly-hint" hidden>
-          <button type="button" class="weekly-hint-toggle" aria-expanded="true" aria-controls="weekly-hint-body">План недели</button>
-          <div id="weekly-hint-body"></div>
-        </section>
         <section class="block-clock" aria-label="Таймер блока">
           <div class="timer-row">
             <div><span class="w3-clock-label">Время блока</span><div id="timer-value" role="timer" aria-label="Время блока">0:00</div></div>
@@ -198,13 +195,16 @@
           <p id="other-timer"></p>
         </section>
         <nav id="workspace-blocks" aria-label="Блоки тренировки"></nav>
+        <section class="weekly-hint" id="weekly-hint" hidden>
+          <button type="button" class="weekly-hint-toggle" aria-expanded="false" aria-controls="weekly-hint-body">План недели</button>
+          <div id="weekly-hint-body"></div>
+        </section>
         <div id="workout-exercise-choice"></div>
         <div id="workout-previous" hidden></div>
         <div id="workout-preparation" class="workout-surface" hidden>
           <strong>Подготовка</strong>
           <p>Выбери упражнения. Таймер начнётся после старта блока.</p>
         </div>
-        <div id="block-reminder" hidden></div>
         <section class="group-panel" aria-label="Журнал блока">
           <div id="group-list" class="flow-list"></div>
           <div class="group-panel-head"><div class="block-add-actions">
@@ -213,6 +213,7 @@
             <button id="finish-block" class="text-button" type="button" hidden>Завершить блок</button>
           </div></div>
         </section>
+        <div id="block-reminder" hidden></div>
         <form id="compact-entry" aria-label="Запись результата" hidden>
           <div class="compact-entry-heading">
             <select id="compact-exercise" aria-label="Упражнение для записи"></select>
@@ -259,23 +260,8 @@
       <div id="history-list"></div>
     </section>
     <section id="stats-view" class="view" aria-labelledby="stats-title" hidden><h1 id="stats-title">Статистика</h1>
-      <details class="stats-section" id="stats-week-panel" open>
-        <summary>Недельный обзор</summary><div class="stats-body">
-          <div class="analytics-week-nav"><button type="button" id="analytics-prev" aria-label="Предыдущая неделя">‹</button><strong id="analytics-week-title"></strong><button type="button" id="analytics-next" aria-label="Следующая неделя">›</button></div>
-          <div id="analytics-week"></div>
-          <details class="analytics-activity" id="stats-activity-panel"><summary>Календарь активности</summary><p id="activity-recent"></p><div class="activity-scroll"><div id="activity-grid" class="activity-grid" role="group" aria-label="Активность по дням. Стрелки переключают даты, Home и End переходят к началу и концу карты."></div></div><p id="activity-date" class="chart-caption" role="status"></p><p id="activity-average" class="chart-caption"></p></details>
-      <details class="stats-section" id="stats-frequency-panel"><summary>Частота упражнений</summary><div class="stats-body"><div class="frequency-columns" aria-hidden="true"><span>Упражнение</span><span>Тренировок за 4 недели</span></div><div id="exercise-frequency"></div></div></details>
-      <details class="stats-section" id="stats-patterns-panel">
-        <summary>Двигательные паттерны</summary>
-        <div class="stats-body">
-          <p class="chart-caption">Покрытие за последние 28 дней. Одно упражнение может относиться к нескольким паттернам.</p>
-          <div id="movement-patterns" class="movement-patterns"></div>
-        </div>
-      </details>
-      <details class="stats-section" id="stats-workout-panel"><summary>Время по блокам</summary><div class="stats-body"><label>Тренировка<select id="stats-workout"></select></label><label id="workout-period-label">Период<select id="workout-period"><option value="week">Неделя</option><option value="month">Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all" selected>Всё время</option></select></label><div id="workout-stats"></div></div></details>
-        </div></details>
-      <details class="stats-section" id="stats-exercises-panel">
-        <summary>Результаты упражнений</summary>
+      <details class="stats-section" id="stats-exercises-panel" open>
+        <summary>Прогресс по упражнениям</summary>
         <div class="stats-body performance-lab">
           <div class="lab-controls">
             <div class="lab-periods" role="group" aria-label="Период">
@@ -287,17 +273,12 @@
             <div id="lab-blocks" role="group" aria-label="Тренировочный блок"></div>
             <span id="lab-block-name"></span>
             <div class="lab-select">
-              <span id="lab-exercise-name" aria-hidden="true"></span>
               <select id="stats-exercise" aria-label="Упражнение"></select>
             </div>
           </div>
-          <label class="analytics-protocol">Тренировка<select id="progress-workout"><option value="">Все тренировки периода</option></select></label>
-          <details id="progress-block-overview"><summary>Результаты упражнений блока</summary><div id="progress-block-results"></div></details>
-          <p id="exercise-context" class="chart-caption" hidden></p>
           <div class="lab-chart-header">
             <div id="exercise-key" class="exercise-key" hidden></div>
             <div class="lab-select">
-              <span id="lab-metric-name" aria-hidden="true"></span>
               <select id="stats-metric" aria-label="Показатель графика"></select>
             </div>
           </div>
@@ -306,7 +287,10 @@
           <div id="stats-graph"></div>
           <p id="exercise-unit" class="chart-caption"></p>
           <div id="exercise-metrics" class="exercise-metrics" aria-label="Другие показатели"></div>
-          <details class="chart-settings"><summary>Настройки графика</summary>
+          <details class="chart-settings section-disclosure"><summary>Настройки графика</summary>
+            <label class="analytics-protocol">Тренировка<select id="progress-workout"><option value="">Все тренировки периода</option></select></label>
+            <p id="exercise-context" class="chart-caption" hidden></p>
+            <details id="progress-block-overview" class="section-disclosure"><summary>Результаты упражнений блока</summary><div id="progress-block-results"></div></details>
             <select id="exercise-period" aria-label="Другой период" hidden><option value="">Другой период</option><option value="month">Календарный месяц</option><option value="half">6 месяцев</option><option value="all">Всё время</option></select>
             <label>Поиск<input id="stats-search" type="search" placeholder="Название упражнения"></label>
             <div class="chart-controls"><label>График<select id="chart-type"><option value="line">Линия</option><option value="bar">Столбцы</option></select></label></div>
@@ -314,26 +298,38 @@
           <div id="exercise-comparison" class="chart-caption"></div>
         </div>
       </details>
+      <details class="stats-section" id="stats-week-panel" open>
+        <summary>Недельный обзор</summary><div class="stats-body">
+          <div class="analytics-week-nav"><button type="button" id="analytics-prev" class="icon-button" aria-label="Предыдущая неделя">‹</button><strong id="analytics-week-title"></strong><button type="button" id="analytics-next" class="icon-button" aria-label="Следующая неделя">›</button></div>
+          <div id="analytics-week"></div>
+          <details class="section-disclosure" id="stats-week-details"><summary>Объём работы и активность</summary>
+          <div id="analytics-week-detail"></div>
+          <details class="analytics-activity" id="stats-activity-panel"><summary>Календарь активности</summary><p id="activity-recent"></p><div class="activity-scroll"><div id="activity-grid" class="activity-grid" role="group" aria-label="Активность по дням. Стрелки переключают даты, Home и End переходят к началу и концу карты."></div></div><p id="activity-date" class="chart-caption" role="status"></p><p id="activity-average" class="chart-caption"></p></details>
+      <details class="stats-section" id="stats-frequency-panel"><summary>Частота упражнений</summary><div class="stats-body"><div class="frequency-columns" aria-hidden="true"><span>Упражнение</span><span>Тренировок за 4 недели</span></div><div id="exercise-frequency"></div></div></details>
+      <details class="stats-section" id="stats-patterns-panel">
+        <summary>Двигательные паттерны</summary>
+        <div class="stats-body">
+          <p class="chart-caption">Покрытие за последние 28 дней. Одно упражнение может относиться к нескольким паттернам.</p>
+          <div id="movement-patterns" class="movement-patterns"></div>
+        </div>
+      </details>
+      <details class="stats-section" id="stats-workout-panel"><summary>Время по блокам</summary><div class="stats-body"><label>Тренировка<select id="stats-workout"></select></label><label id="workout-period-label">Период<select id="workout-period"><option value="week">Неделя</option><option value="month">Месяц</option><option value="half">6 месяцев</option><option value="year">Год</option><option value="all" selected>Всё время</option></select></label><div id="workout-stats"></div></div></details>
+          </details>
+        </div></details>
     </section>
     <section id="plan-view" class="view" aria-labelledby="plan-title" hidden>
       <header class="weekly-heading">
-        <h1 id="plan-title">План</h1>
+        <h1 id="plan-title" tabindex="-1">План</h1>
         <p id="weekly-period"></p>
         <div class="weekly-switch" role="group" aria-label="Неделя плана">
           <button id="weekly-current" type="button" class="secondary" aria-pressed="true">Эта неделя</button>
           <button id="weekly-next" type="button" class="secondary" aria-pressed="false">Следующая</button>
         </div>
       </header>
-      <details class="panel weekly-history">
-        <summary>Обмен планом в JSON</summary>
-        <label>Импорт недельного плана<input id="weekly-import" type="file" accept=".json,application/json" disabled></label>
-        <button id="weekly-export" type="button" class="secondary" disabled>Скачать выбранную редакцию</button>
-        <p id="weekly-exchange-message" role="status"></p>
-        <div id="weekly-import-preview" hidden></div>
-      </details>
       <div id="weekly-report"></div>
-      <form id="weekly-form" class="panel weekly-editor" hidden>
-        <h2>План на неделю</h2>
+      <details id="weekly-management" class="section-disclosure">
+        <summary>Управление планом</summary>
+      <form id="weekly-form" class="weekly-editor" hidden>
         <label class="weekly-sessions">Количество тренировок<input id="weekly-sessions" type="number" step="1" min="0" max="9007199254740991" required inputmode="numeric"></label>
         <div id="weekly-goals-input"></div>
         <div class="weekly-actions">
@@ -341,9 +337,14 @@
           <button id="weekly-copy" type="button" class="text-button" hidden>Заполнить из прошлого плана</button>
         </div>
         <button id="weekly-confirm" type="submit" class="primary">Подтвердить план</button>
-        <p id="weekly-message" role="status"></p>
       </form>
-      <details class="panel weekly-history">
+        <div class="action-row weekly-tools">
+          <button id="weekly-open-data" type="button" class="text-button">Импорт и экспорт</button>
+          <button id="weekly-delete" type="button" class="danger" hidden>Удалить план</button>
+        </div>
+      </details>
+      <p id="weekly-message" class="feedback" role="status"></p>
+      <details class="section-disclosure weekly-history">
         <summary>История планов</summary>
         <div class="weekly-history-fields">
           <label>Неделя<select id="weekly-history"></select></label>
@@ -354,8 +355,8 @@
     <section id="data-view" class="view" aria-labelledby="data-title" hidden>
       <h1 id="data-title">Данные</h1>
       <article class="panel"><h2>Резервная копия</h2>
-        <p>Сохрани историю тренировок, планы, черновик, шаблоны и настройки в файл JSON.</p>
-        <div class="backup-actions"><button id="export" class="primary">Скачать JSON</button><label class="secondary file-button">Импортировать JSON<input id="import-file" type="file" accept="application/json,.json"></label></div>
+        <p>История, планы, черновик, шаблоны и настройки для восстановления.</p>
+        <div class="backup-actions action-row"><button id="export" class="primary">Скачать JSON</button><label class="secondary file-button">Импортировать JSON<input id="import-file" type="file" accept="application/json,.json"></label></div>
         <section id="storage-upgrade" hidden>
           <p>Перед переходом на новое хранилище сохрани и проверь полную копию. Она включает заметки, настройки и конфликтные копии.</p>
           <button id="prepare-storage-upgrade" class="secondary">Скачать копию перед обновлением</button>
@@ -365,14 +366,35 @@
           <button id="apply-storage-upgrade" class="primary" disabled>Обновить хранилище</button>
           <p id="storage-upgrade-status" role="status"></p>
         </section>
-        <p><a href="./recovery.html">Режим восстановления</a></p>
+        <a class="text-button" href="./recovery.html">Режим восстановления</a>
         <p id="backup-info" class="muted"></p><div id="import-preview" hidden></div><div id="conflict-copies"></div>
       </article>
-      <article class="panel"><h2>Библиотека упражнений</h2><div id="personalization"></div></article>
-      <article class="panel"><details><summary>Установка на iPhone и хранение</summary>
+      <details id="plan-exchange" class="section-disclosure data-section">
+        <summary>Недельные планы</summary>
+        <label class="secondary file-button">Импортировать план<input id="weekly-import" type="file" accept=".json,application/json" disabled></label>
+        <p id="weekly-exchange-message" class="feedback" role="status"></p>
+        <button id="weekly-open-imported" type="button" class="text-button" hidden>Открыть план</button>
+        <div id="weekly-import-preview" hidden></div>
+        <div class="weekly-history-fields">
+          <label>Неделя<select id="weekly-export-week"></select></label>
+          <label>Редакция<select id="weekly-export-edition"></select></label>
+        </div>
+        <div class="action-row">
+          <button id="weekly-export" type="button" class="secondary" disabled>Скачать редакцию</button>
+          <button id="weekly-export-all" type="button" class="text-button" disabled>Скачать все планы</button>
+        </div>
+      </details>
+      <details class="section-disclosure data-section">
+        <summary>Экспорт для Training | CHAT</summary>
+        <p>Тренировки, редакции планов, выполнение W5 и прогресс W6 в одном JSON для анализа.</p>
+        <button id="analytics-export" type="button" class="secondary">Скачать аналитику</button>
+        <p id="analytics-export-status" class="feedback" role="status"></p>
+      </details>
+      <details id="library-settings-panel" class="section-disclosure data-section"><summary>Библиотека упражнений</summary><div id="personalization"></div></details>
+      <details class="section-disclosure data-section"><summary>Установка на iPhone и хранение</summary>
         <p>В Safari нажми «Поделиться» → «На экран Домой». Открой дневник с интернетом и дождись отметки «Офлайн готов».</p>
         <p>История хранится в браузере. Перед очисткой данных или сменой устройства скачай резервную копию.</p>
-      </details></article>
+      </details>
       <p class="version">Гибрид · v6.0</p>
     </section>
     <noscript><p class="notice error">Для дневника нужно включить JavaScript.</p></noscript>
@@ -393,7 +415,7 @@
       <fieldset id="record-editor-fields" aria-label="Поля результата"></fieldset>
       <p id="record-error" role="alert" hidden></p>
       <div class="record-editor-actions">
-        <button id="record-delete" class="text-button" type="button">Удалить запись</button>
+        <button id="record-delete" class="danger" type="button">Удалить запись</button>
         <button id="record-confirm" class="secondary" type="submit" hidden>Подтвердить выполнение</button>
         <button id="record-save" class="primary" type="submit">Сохранить</button>
       </div>

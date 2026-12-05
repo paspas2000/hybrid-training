@@ -1,3 +1,4 @@
+const {openDetails}=require('./log-ui.cjs');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs/promises'),path=require('node:path');
 const {chromium}=require('playwright');
@@ -14,11 +15,12 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);
    await page.evaluate(async()=>{const w={...Hybrid.model.empty(),id:'synthetic-w6',date:'2026-11-18',completedAt:'2026-11-18T10:00:00Z'};w.sections.find(s=>s.id==='lower').exercises.push({id:'squat',exerciseId:'front-squat',name:'Фронтальный присед',note:'',recording:Hybrid.recording.resolve({id:'front-squat'}),records:[{id:'one',weightKg:80,weightBasis:'total',reps:5,sets:2,note:''}]});await Hybrid.db.import([Hybrid.model.validate(w,true)],null,[],[])});
    await page.reload();await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);await page.locator('[data-view=stats]').click();
-   assert.match(await page.locator('#analytics-week').innerText(),/Тренировок/);assert.equal(await page.locator('#stats-trend-panel').count(),0);
+   assert.match(await page.locator('#analytics-week').innerText(),/Тренировки/);assert.equal(await page.locator('#stats-trend-panel').count(),0);
    await page.locator('#analytics-prev').click();await page.locator('#analytics-next').click();
-   await page.locator('#stats-exercises-panel > summary').click();await page.locator('[data-lab-block=lower]').click();await page.locator('#stats-exercise').selectOption('front-squat');
+   await openDetails(page,'#stats-exercises-panel');await page.locator('[data-lab-block=lower]').click();await page.locator('#stats-exercise').selectOption('front-squat');
    assert.equal(await page.locator('#stats-metric').inputValue(),'weight');assert.equal(await page.locator('#stats-graph .chart-point').count(),1);
    assert.match(await page.locator('#exercise-unit').innerText(),/Результаты · наблюдений: 1/);
+   await openDetails(page,'.chart-settings');
    assert.match(await page.locator('#exercise-context').innerText(),/22 октября.*18 ноября/);
    await page.locator('#progress-workout').selectOption('synthetic-w6');
    assert.equal(await page.locator('#stats-graph .chart-point').getAttribute('data-workout-id'),'synthetic-w6');

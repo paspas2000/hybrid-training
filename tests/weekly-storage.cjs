@@ -108,6 +108,7 @@ assert.equal(exchange('JSON.stringify(weeklyStorage.exportPlan(exchanged.weekSta
 assert.equal(exchange('weeklyStorage.importPlan(exchangeState,{...exchanged,goals:exchanged.goals.slice().reverse()},exchangeRevision.id,[],\'2026-12-04\',uid,at)'),null);
 assert.throws(()=>exchange('weeklyStorage.importPlan(exchangeState,exchanged,null,[],\'2026-12-04\',uid,at)'),/План изменился/);
 assert.throws(()=>exchange('weeklyStorage.previewPlan({},exchanged,\'2026-11-25\')'),/текущей или следующей/);
+assert.throws(()=>exchange('weeklyStorage.previewPlan({catalog:[{id:"bench",status:"hidden"}]},exchanged,"2026-12-04")'),/скрыто в локальном каталоге/);
 assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,schemaVersion:9}))'),/Версия JSON/);
 assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,goals:[{...exchanged.goals[0],exerciseId:\'missing\'}]}))'),/актуального каталога/);
 assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,goals:[{...exchanged.goals[0],intensity:{weightKg:-1,basis:\'total\'}}]}))'),/число/);
@@ -115,3 +116,10 @@ assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...excha
 assert.equal(exchange('weeklyStorage.importPlan(exchangeState,{...exchanged,plannedSessions:4},exchangeRevision.id,[],\'2026-12-04\',uid,at).plans[0].revisions[0].id'),
   exchange('exchangeRevision.id'));
 console.log('PASS: versioned weekly plan exchange, exact catalog, round trip and revision idempotence.');
+
+assert.equal(exchange("weeklyStorage.exportPlans(amended.plans,at).kind"),'weekly-plans');
+assert.equal(exchange("weeklyStorage.exportPlans(amended.plans,at).plans[0].revisions.length"),2);
+assert.throws(()=>exchange("weeklyStorage.removePlan(amended,start,amended.plans[0].id,'stale')"),/План изменился/);
+assert.equal(exchange("JSON.stringify(weeklyStorage.removePlan(amended,start,amended.plans[0].id,amended.plans[0].revisions[1].id))"),
+  exchange("JSON.stringify({plans:[amended.plans[1]]})"));
+console.log('PASS: revision-preserving plan export and guarded deletion of one plan.');

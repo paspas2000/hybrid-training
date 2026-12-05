@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const {openDetails}=require('./log-ui.cjs');
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
@@ -54,10 +55,19 @@ async function main() {
       observe(view);
       await view.goto(url);
       await ready(view);
+      await view.evaluate(()=>Hybrid.db.catalog([Hybrid.backup.validateDefinition({
+        id:'press',name:'Жим стоя',fields:['weightKg','reps'],distanceUnit:'m',volumeEnabled:false,status:'hidden'
+      })]));
+      await view.reload();
+      await ready(view);
       const file = JSON.parse(await fs.readFile(path.join(root,'examples/weekly-plan.v1.json'),'utf8'));
       file.weekStart = await view.evaluate(()=>Hybrid.weeklyPlan.shiftDay(Hybrid.weeklyPlan.weekStart(),7));
       await nav(view,'plan');
-      await view.getByText('Обмен планом в JSON',{exact:true}).click();
+      await view.locator('#weekly-add').click();
+      assert.equal(await view.locator('#weekly-goals-input option[value=press]').count(),0);
+      await view.getByRole('button',{name:'Удалить цель',exact:true}).click();
+      await nav(view,'data');
+      await openDetails(view,'#plan-exchange');
       const input = view.locator('#weekly-import'), apply = view.locator('#weekly-import-confirm');
       const status = view.locator('#weekly-exchange-message');
       const upload = value => input.setInputFiles({name:'plan.json',mimeType:'application/json',
@@ -66,6 +76,9 @@ async function main() {
       for(const [invalid,message] of [
         [{...file,schemaVersion:9},/Версия JSON/],
         [{...file,goals:[{...file.goals[0],exerciseId:'guess'}]},/актуального каталога/],
+        [{...file,goals:[{...file.goals[1],exerciseId:'squat'}]},/актуального каталога/],
+        [{...file,goals:[{...file.goals[1],exerciseId:'bench'}]},/актуального каталога/],
+        [{...file,goals:[{...file.goals[2],exerciseId:'press'}]},/скрыто в локальном каталоге/],
         [{...file,goals:[{...file.goals[0],intensity:{weightKg:-1,basis:'total'}}]},/число/]
       ]) {
         await upload(invalid);
@@ -118,9 +131,127 @@ async function main() {
     } finally { await exchange.close(); }
   }
 
+  async function consolidation() {
+    const isolated=await browser.newContext({viewport:{width:390,height:844},acceptDownloads:true});
+    isolated.setDefaultTimeout(7500);
+    try {
+      const view=await isolated.newPage();
+      observe(view);
+      await view.goto(url);
+      await ready(view);
+      const start=await view.evaluate(async()=>{
+        const {model,db,weeklyPlan,recording}=Hybrid;
+        const date=model.today();
+        const week=weeklyPlan.weekStart(date);
+        const workout={...model.empty(),id:'ux-workout',date,completedAt:date+'T08:00:00Z'};
+        workout.sections.find(section=>section.id==='upper').exercises.push({
+          id:'bench-entry',exerciseId:'bench',name:'Жим лёжа',note:'',recording:recording.resolve({id:'bench'}),
+          records:[{id:'below',weightKg:75,reps:5},{id:'exact',weightKg:80,reps:15},
+            {id:'above',weightKg:82.5,reps:10},{id:'unknown',reps:5}]
+        });
+        await db.import([model.validate(workout,true)]);
+        const revision=(target,index)=>({id:'ux-r'+index,status:'approved',plannedSessions:2,createdAt:date+'T09:00:00Z',
+          goals:[{exerciseId:'bench',block:'upper',metric:'reps',target,intensity:{weightKg:80,basis:'total'}}]});
+        await db.weekly({plans:[{id:'current',weekStart:week,revisions:[revision(40,1),revision(25,2),revision(20,3)]},
+          {id:'next',weekStart:weeklyPlan.shiftDay(week,7),revisions:[revision(30,4)]}]});
+        return week;
+      });
+      await view.reload();
+      await ready(view);
+      await nav(view,'plan');
+      const progress=view.locator('.weekly-goal-group .ui-progress');
+      const checkBar=async(value,label)=>{
+        assert.equal(await progress.evaluate(bar=>bar.value),value);
+        assert.equal(await progress.getAttribute('aria-valuetext'),label);
+      };
+      assert.equal(await view.locator('#weekly-form').isVisible(),false);
+      assert.equal(await view.locator('#weekly-history').isVisible(),false);
+      assert.deepEqual(await view.locator('.weekly-summary .weekly-line strong').allTextContents(),['1 / 2','1 / 1']);
+      assert.deepEqual(await view.locator('.weekly-goal-group .weekly-line strong').allTextContents(),
+        ['35 / 20 · 175%','25 / 20 · 125%']);
+      await checkBar(100,'125%');
+      await openDetails(view,'.weekly-history');
+      await view.locator('#weekly-revisions').selectOption('ux-r2');
+      await checkBar(100,'100%');
+      await view.locator('#weekly-revisions').selectOption('ux-r1');
+      await checkBar(62.5,'62,5%');
+      await view.locator('#weekly-next').click();
+      await checkBar(0,'0%');
+      await view.locator('#weekly-current').click();
+
+      const before=await snapshot(view);
+      await nav(view,'data');
+      await openDetails(view,'#plan-exchange');
+      await view.locator('#weekly-export-week').selectOption(start);
+      await view.locator('#weekly-export-edition').selectOption('ux-r2');
+      const downloadJSON=async selector=>{
+        const [file]=await Promise.all([view.waitForEvent('download'),view.locator(selector).click()]);
+        return JSON.parse(await fs.readFile(await file.path(),'utf8'));
+      };
+      const single=await downloadJSON('#weekly-export');
+      assert.equal(single.schemaVersion,1);
+      assert.deepEqual(single.goals,before.plans[0].revisions[1].goals);
+      const all=await downloadJSON('#weekly-export-all');
+      assert.equal(all.kind,'weekly-plans');
+      assert.deepEqual(all.plans,before.plans);
+      await openDetails(view,'#data-view details:has(#analytics-export)');
+      const data=await downloadJSON('#analytics-export');
+      assert.equal(data.kind,'analytics');
+      assert.deepEqual(data.history,before.history);
+      const execution=data.planExecution.find(item=>item.weekStart===start).revisions[2];
+      assert.equal(execution.goals[0].onTarget.fact,25);
+      assert.equal(execution.goals[0].percent,175);
+      assert.equal(execution.completedGoals.fact,1);
+      const analytics=data.progress.exercises.find(item=>item.exerciseId==='bench').periods[0];
+      const benchWeight=analytics.metrics.find(item=>item.id==='weight');
+      assert(benchWeight.series.some(series=>series.points.some(point=>point.value===82.5)));
+      await view.locator('#import-file').setInputFiles({name:'analytics.json',mimeType:'application/json',
+        buffer:Buffer.from(JSON.stringify(data))});
+      await view.locator('#import-preview').getByText(/Для восстановления выбери резервную копию/).waitFor();
+      assert.equal(await view.locator('#confirm-import').count(),0);
+      assert.deepEqual(await snapshot(view),before);
+
+      await nav(view,'plan');
+      await openDetails(view,'#weekly-management');
+      view.once('dialog',dialog=>dialog.dismiss());
+      await view.locator('#weekly-delete').click();
+      assert.deepEqual(await snapshot(view),before);
+
+      await view.evaluate(()=>{
+        const put=IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put=function(value,key){
+          if(key==='plans'&&!value.some(plan=>plan.id==='current')){
+            IDBObjectStore.prototype.put=put;
+            throw new DOMException('Synthetic delete failure','QuotaExceededError');
+          }
+          return put.call(this,value,key);
+        };
+      });
+      view.once('dialog',dialog=>dialog.accept());
+      await view.locator('#weekly-delete').click();
+      await view.locator('#storage-error').getByText(/Synthetic delete failure/).waitFor();
+      const failed=await snapshot(view);
+      for(const key of ['plans','history','catalog','preferences','references','revision'])assert.deepEqual(failed[key],before[key]);
+
+      await view.reload();
+      await ready(view);
+      await nav(view,'plan');
+      await openDetails(view,'#weekly-management');
+      view.once('dialog',dialog=>dialog.accept());
+      await view.locator('#weekly-delete').click();
+      await waitMessage(view,'План и его редакции удалены.');
+      const after=await snapshot(view);
+      assert.deepEqual(after.plans,before.plans.filter(plan=>plan.weekStart!==start));
+      for(const key of ['history','catalog','preferences','references'])assert.deepEqual(after[key],before[key]);
+      assert.equal(after.revision,before.revision+1);
+      console.log('PASS: collapsed W5 controls, zero/partial/full/over-target progress, three JSON exports and atomic plan deletion.');
+    } finally { await isolated.close(); }
+  }
+
   observe(page);
   try {
     await exchangePlans();
+    await consolidation();
     await page.goto(url);
     await ready(page);
     const start = await page.evaluate(async () => {
@@ -180,6 +311,8 @@ async function main() {
 
     await nav(page, 'today');
     await block();
+    assert.equal(await page.locator('#weekly-hint button').getAttribute('aria-expanded'), 'false');
+    await page.locator('#weekly-hint button').click();
     await page.locator('#weekly-hint-body').getByText(/15 \/ 0 \/ 15/).waitFor();
     await page.locator('#add-exercise').click();
     await page.locator('.picker-option-row[data-exercise-id=front-squat] .exercise-option').first().click();
@@ -198,11 +331,13 @@ async function main() {
     await page.locator('#finish').click();
     await page.locator('#history-view').waitFor();
     await nav(page, 'plan');
-    assert.equal(await page.locator('.weekly-goal .weekly-metrics dd').nth(1).textContent(), '9');
-    await page.getByText('Объём на цели и выше · 4 / 15 · 26,67%', { exact: true }).waitFor();
+    const goal=page.locator('.weekly-goal-group .weekly-goal');
+    assert.deepEqual(await goal.locator('.weekly-line strong').allTextContents(),['9 / 15 · 60%','4 / 15 · 26,67%']);
+    assert.equal(await goal.locator('progress').getAttribute('aria-valuetext'),'26,67%');
+    await openDetails(page,'.weekly-goal-detail');
     await page.getByText('Ниже цели · 5 (55,56%)', { exact: true }).waitFor();
-    const weeklyFacts = await page.locator('.weekly-summary .weekly-metrics dd').allTextContents();
-    assert.deepEqual(weeklyFacts, ['3', '1', '2', '33,33%', '-2']);
+    const weeklyFacts = await page.locator('.weekly-summary .weekly-line strong').allTextContents();
+    assert.deepEqual(weeklyFacts, ['1 / 3','0 / 1']);
     const after = await snapshot(page);
     assert.equal(after.history.length, 2);
     assert.deepEqual(after.history.find(workout => workout.date >= start).sections.find(section => section.id === 'lower')
@@ -226,6 +361,7 @@ async function main() {
     await ready(other);
     await nav(other, 'plan');
     await page.locator('#weekly-current').click();
+    await openDetails(page,'#weekly-management');
     await page.locator('#weekly-sessions').fill('4');
     await page.locator('[data-goal-field=target]').first().fill('20');
     await confirm(page);
@@ -234,6 +370,7 @@ async function main() {
     const comparison = page.locator('.weekly-editions');
     assert.deepEqual(await comparison.locator('.weekly-goal .weekly-metrics dd').allTextContents(),
       ['15','9','6','60%','-6','20','9','11','45%','-11']);
+    await openDetails(other,'#weekly-management');
     await other.locator('#weekly-sessions').fill('5');
     await confirm(other);
     await other.waitForFunction(() => document.querySelector('#conflict-status')?.textContent.includes('Отдельная копия сохранена'));
@@ -252,16 +389,20 @@ async function main() {
     assert.deepEqual(recovered.references, saved.references);
     await other.getByText('История планов', { exact: true }).click();
     await other.locator('#weekly-revisions').selectOption({ index: 2 });
-    assert.equal(await other.locator('.weekly-summary .weekly-metrics dd').first().textContent(), '3');
+    assert.equal(await other.locator('.weekly-summary .weekly-line strong').first().textContent(), '1 / 3');
     assert.equal(await other.locator('#weekly-form').isHidden(), true);
 
     await other.locator('#weekly-next').click();
+    await openDetails(other,'#weekly-management');
     await other.locator('#weekly-goals-input button[aria-label="Удалить цель"]').click();
-    const exercises = [['barbell-snatch','skill'],['squat','lower'],['bench','upper'],['farmer','capacity'],
+    const activeIds=await other.evaluate(()=>[...Hybrid.activeExerciseIds].sort());
+    const exercises = [['barbell-snatch','skill'],['zercher-squat','lower'],['bench','upper'],['farmer','capacity'],
       ['burpee','anaerobic'],['run','endurance']];
     for (const [id, block] of exercises) {
       await other.locator('#weekly-add').click();
       const entry = other.locator('.weekly-goal-input').last();
+      assert.deepEqual(await entry.locator('select[required] option').evaluateAll(options=>
+        options.map(option=>option.value).filter(Boolean).sort()),activeIds);
       await entry.locator('select[required]').selectOption(id);
       await entry.locator('[data-goal-field=target]').fill('10');
       if (block === 'anaerobic') {

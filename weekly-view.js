@@ -1,8 +1,8 @@
 'use strict';
 
 (() => {
-  const { approved, metrics, shiftDay, summarize, weekStart } = Hybrid.weeklyPlan;
-  const { activeReferences, maxPlanBytes, parsePlanFile, exportPlan, previewPlan } = Hybrid.weeklyStorage;
+  const { approved, metrics, shiftDay, summarize, weekStart, completionVolume, completedGoals } = Hybrid.weeklyPlan;
+  const { activeReferences, maxPlanBytes, parsePlanFile, exportPlan, exportPlans, previewPlan } = Hybrid.weeklyStorage;
   const decimal = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
   const calendar = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const editionDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
@@ -14,25 +14,30 @@
     return date(start) + (firstYear !== lastYear ? ' ' + firstYear : '') + ' — ' + date(end) + ' ' + lastYear;
   };
 
-  function create(root, hint, { read, exercises, confirm, importPlan, downloadPlan, setCollapsed, el, btn }) {
+  function create(root, hint, exchange, { read, exercises, confirm, importPlan, deletePlan, download,
+    openData, openPlan, setCollapsed, el, btn, feedback }) {
     const $ = selector => root.querySelector(selector);
     const currentBtn = $('#weekly-current'), nextBtn = $('#weekly-next');
     const historySelect = $('#weekly-history'), revisionsSelect = $('#weekly-revisions');
     const form = $('#weekly-form'), sessions = $('#weekly-sessions'), goalList = $('#weekly-goals-input');
     const add = $('#weekly-add'), copy = $('#weekly-copy'), confirmBtn = $('#weekly-confirm');
     const message = $('#weekly-message'), report = $('#weekly-report');
-    const importInput = $('#weekly-import'), exportButton = $('#weekly-export');
-    const exchangeMessage = $('#weekly-exchange-message'), preview = $('#weekly-import-preview');
+    const management = $('#weekly-management'), deleteButton = $('#weekly-delete');
+    const exchangeField = id => exchange.querySelector('#weekly-' + id);
+    const importInput = exchangeField('import'), exportButton = exchangeField('export');
+    const exportWeek = exchangeField('export-week'), exportEdition = exchangeField('export-edition');
+    const exportAll = exchangeField('export-all'), openImported = exchangeField('open-imported');
+    const exchangeMessage = exchangeField('exchange-message'), preview = exchangeField('import-preview');
     let fileRead = 0;
     const hintButton = hint.querySelector('button'), hintBody = hint.querySelector('#weekly-hint-body');
     let selected, currentWeek, revisionId, editorWeek, saving = false, hintSaving = false, lastBlock;
-    let lookup = new Map(), editorRevision, loadExercises;
+    let lookup = new Map(), editorRevision, loadExercises, editorCatalog;
 
     function weekNavigation(start) {
       selected = start;
       revisionId = null;
       editorWeek = null;
-      message.textContent = '';
+      feedback(message,'');
       render();
     }
 
@@ -42,9 +47,7 @@
     const modeNames = { treadmill: 'Беговая дорожка', 'journal:': 'Ручная запись без варианта' };
     const modeName = mode => modeNames[mode] ?? mode.slice('journal:'.length);
     const blockName = block => Hybrid.sections.find(section => section.id === block)?.title ?? block;
-    const eligible = entry => Object.hasOwn(goalMetrics, entry.sectionId) && (entry.sectionId !== 'skill' ||
-      entry.id === Hybrid.muscleUpId || Hybrid.attemptExerciseIds.includes(entry.id) ||
-      Hybrid.exerciseProfiles[entry.id]?.direction === 'olympic');
+    const eligible = entry => entry?.selectable === true;
 
     function labelled(label, input) {
       const field = el('label', label);
@@ -69,10 +72,10 @@
       exercise.required = true;
       exercise.add(new Option('Выбери упражнение', ''));
       for (const [id, entry] of lookup) if (eligible(entry)) exercise.add(new Option(blockName(entry.sectionId) + ' · ' + entry.name, id));
-      if (original.exerciseId && ![...exercise.options].some(option => option.value === original.exerciseId)) {
-        exercise.add(new Option(lookup.get(original.exerciseId)?.name ?? original.exerciseId, original.exerciseId));
+      const savedEntry = lookup.get(original.exerciseId);
+      if (eligible(savedEntry) && (!original.block || savedEntry.sectionId === original.block)) {
+        exercise.value = original.exerciseId;
       }
-      exercise.value = original.exerciseId ?? '';
       const fields = el('div', '', 'weekly-goal-fields');
       const remove = btn('×', () => {
         const neighbor = row.previousElementSibling?.querySelector('select') || add;
@@ -84,7 +87,7 @@
       function configure(saved = {}) {
         fields.replaceChildren();
         const entry = lookup.get(exercise.value);
-        const block = saved.block ?? (!saved.metric && eligible(entry ?? {}) ? entry.sectionId : null);
+        const block = saved.block ?? (!saved.metric && eligible(entry) ? entry.sectionId : null);
         const metric = block ? goalMetrics[block] : saved.metric;
         row.goal = { exercise, block, metric, original: saved };
         if (!metric) return;
@@ -136,7 +139,9 @@
       };
       row.append(labelled('Упражнение', exercise), remove, fields);
       goalList.append(row);
-      configure(original);
+      configure(exercise.value ? original : undefined);
+      if (!exercise.value && original.exerciseId) fields.append(el('p',(savedEntry?.name ?? original.exerciseId) +
+        ' · Цель недоступна. Выбери упражнение или удали цель из новой редакции.','weekly-detail'));
       return exercise;
     }
 
@@ -187,6 +192,85 @@
         value.basis === 'added' ? value.weightKg === 0 ? ' · свой вес' : ' дополнительно' : '');
     }
 
+    function progressBar(label, volume) {
+      const bar = el('progress', '', 'ui-progress');
+      bar.max = 100;
+      const percent = volume?.percent;
+      bar.value = percent == null ? 0 : Math.min(100, percent);
+      bar.setAttribute('aria-label', label);
+      bar.setAttribute('aria-valuetext', percent == null ? 'Нет процента выполнения' : number(percent) + '%');
+      return bar;
+    }
+
+    function summaryProgress(label, result) {
+      const row = el('div', '', 'weekly-summary-item');
+      const value = el('div', '', 'weekly-line');
+      value.append(el('span', label), el('strong', number(result.fact) + ' / ' + number(result.target)));
+      row.append(value, progressBar(label, result));
+      return row;
+    }
+
+    function renderCurrentGoals(result) {
+      const root = el('section', '', 'weekly-goals');
+      const detail = el('details', '', 'section-disclosure weekly-goal-detail');
+      detail.append(el('summary', 'Измерения и распределение'));
+      root.append(el('h2', 'Цели по блокам'));
+      if (!result.goals.length) root.append(el('p', 'В этой редакции нет целей.', 'muted'));
+      const blocks = new Map(Hybrid.sections.map(section => [section.id, []]));
+      blocks.set(null, []);
+      for (const goal of result.goals) {
+        const block = goal.block ?? lookup.get(goal.exerciseId)?.sectionId ?? goal.blocks[0];
+        (blocks.get(block) ?? blocks.get(null)).push(goal);
+      }
+      for (const [block, goals] of blocks) {
+        if (!goals.length) continue;
+        const section = Hybrid.sections.find(item => item.id === block);
+        const group = el('section', '', 'weekly-goal-group');
+        if (section) group.dataset.section = section.id;
+        group.append(el('h3', section ? section.number + ' · ' + section.title : 'Цели прежнего формата'));
+        for (const goal of goals) {
+          const line = el('article', '', 'weekly-goal');
+          const name = lookup.get(goal.exerciseId)?.name ?? goal.exerciseId;
+          const qualification = goal.block === 'anaerobic' ? 'По протоколу' : 'На цели и выше';
+          const volume = completionVolume(goal);
+          const values = (label, row) => {
+            const text = el('div', '', 'weekly-line');
+            text.append(el('span', label), el('strong', number(row?.fact ?? null,goal.metric) + ' / ' +
+              number(goal.target,goal.metric) + (row?.percent == null ? '' : ' · ' + number(row.percent) + '%')));
+            return text;
+          };
+          line.append(el('h4',name), el('p',[metrics[goal.metric],goal.mode && modeName(goal.mode),intensityText(goal)]
+            .filter(Boolean).join(' · '),'weekly-detail'),values('Общий объём',goal));
+          if (goal.intensity) line.append(values(qualification,volume));
+          line.append(progressBar(name + ' · ' + (goal.intensity ? qualification : 'Общий объём'),volume),
+            el('p','Остаток · ' + number(volume?.remaining ?? null,goal.metric),'weekly-detail'));
+          if (goal.incomplete || goal.failedAttempts !== null || goal.intensityVolumes) {
+            const measurements = el('div', '', 'weekly-measurements');
+            measurements.append(el('h3',name));
+            appendGoalDetails(measurements,goal);
+            detail.append(measurements);
+          }
+          group.append(line);
+        }
+        root.append(group);
+      }
+      if (detail.childElementCount > 1) root.append(detail);
+      return root;
+    }
+
+    function appendGoalDetails(root, goal) {
+      if (goal.incomplete) root.append(el('p', goal.total === null ? 'Измерений объёма нет.' :
+        'Показан известный подытог. Часть измерений отсутствует.', 'weekly-detail'));
+      if (goal.failedAttempts !== null) root.append(el('p', 'Неудачные попытки · ' + goal.failedAttempts, 'weekly-detail'));
+      if (!goal.intensityVolumes) return;
+      const list = el('ul', '', 'weekly-bands');
+      for (const [band, value] of Object.entries(goal.intensityVolumes)) {
+        list.append(el('li', bands[band] + ' · ' + number(value, goal.metric) +
+          (goal.distribution ? ' (' + number(goal.distribution[band]) + '%)' : '')));
+      }
+      root.append(list);
+    }
+
     function renderGoals(result, title, className = '') {
       const goals = el('section', '', 'weekly-goals ' + className);
       goals.append(el('h2', title));
@@ -197,19 +281,12 @@
         line.append(el('h3', lookup.get(goal.exerciseId)?.name ?? goal.exerciseId),
           el('p', [metrics[goal.metric], goal.mode && modeName(goal.mode), intensity].filter(Boolean).join(' · '), 'weekly-detail'),
           tiles(goal, goal.metric, true));
-        if (goal.incomplete) line.append(el('p', goal.total === null ? 'Измерений объёма нет.' :
-          'Показан известный подытог. Часть измерений отсутствует.', 'weekly-detail'));
-        if (goal.failedAttempts !== null) line.append(el('p', 'Неудачные попытки · ' + goal.failedAttempts, 'weekly-detail'));
         if (goal.onTarget) {
           const label = goal.block === 'anaerobic' ? 'Объём по целевому протоколу' : 'Объём на цели и выше';
           line.append(el('p', label + ' · ' + number(goal.onTarget.fact, goal.metric) + ' / ' +
             number(goal.target, goal.metric) + ' · ' + number(goal.onTarget.percent) + '%', 'weekly-detail'));
-          const list = el('ul', '', 'weekly-bands');
-          for (const [band, value] of Object.entries(goal.intensityVolumes)) {
-            list.append(el('li', bands[band] + ' · ' + number(value, goal.metric) + (goal.distribution ? ' (' + number(goal.distribution[band]) + '%)' : '')));
-          }
-          if (list.childElementCount) line.append(list);
         }
+        appendGoalDetails(line,goal);
         goals.append(line);
       }
       return goals;
@@ -219,17 +296,18 @@
       report.replaceChildren();
       if (!revision) {
         report.append(el('p', state.available ? 'План на эту неделю ещё не подтверждён.' :
-          'План доступен после обновления хранилища во вкладке «Данные».', 'muted'));
+          'План доступен после обновления хранилища во вкладке «Данные».', 'empty-state'));
         return;
       }
       const references = activeReferences(state.references);
       const result = summarize(selected, revision, state.history, references);
       const summary = el('article', '', 'workout-surface weekly-summary');
-      summary.append(el('h2', 'Тренировки'), tiles(result.sessions));
-      report.append(summary, renderGoals(result, 'Цели по упражнениям'));
+      summary.append(summaryProgress('Тренировки',result.sessions),
+        summaryProgress('Выполненные цели',completedGoals(result.goals)));
+      report.append(summary, renderCurrentGoals(result));
       const comparison = Hybrid.weeklyPlan.compare(selected, plan, state.history, references);
       if (comparison) {
-        const panel = el('details', '', 'weekly-comparison');
+        const panel = el('details', '', 'weekly-comparison section-disclosure');
         panel.append(el('summary', 'Сравнить первоначальный и актуальный планы'));
         const columns = el('div', '', 'weekly-editions');
         columns.append(renderGoals(comparison.original, 'Первоначальный план'),
@@ -237,6 +315,40 @@
         panel.append(columns);
         report.append(panel);
       }
+    }
+
+    function renderExchange(state) {
+      const plans = state.plans ?? [];
+      const available = plans.filter(approved).sort((a,b) => b.weekStart.localeCompare(a.weekStart));
+      const previousWeek = exportWeek.value, previousEdition = exportEdition.value;
+      exportWeek.replaceChildren(new Option('Нет утверждённых планов',''));
+      if (available.length) exportWeek.replaceChildren(...available.map(plan => new Option(title(plan.weekStart),plan.weekStart)));
+      exportWeek.value = [previousWeek, selected].find(start => available.some(plan => plan.weekStart === start))
+        ?? available[0]?.weekStart ?? '';
+      exportWeek.disabled = !available.length;
+      const plan = available.find(item => item.weekStart === exportWeek.value);
+      const editions = (plan?.revisions ?? []).filter(edition => edition.status === 'approved');
+      exportEdition.replaceChildren(...editions.map((edition,index) =>
+        new Option('Редакция ' + (index + 1) + ' · ' + editionDate.format(new Date(edition.createdAt)),edition.id)).reverse());
+      const edition = editions.find(item => item.id === previousEdition) ?? approved(plan);
+      exportEdition.disabled = editions.length < 2;
+      exportEdition.value = edition?.id ?? '';
+      importInput.disabled = saving || !state.available;
+      exportButton.disabled = !edition || saving;
+      exportAll.disabled = !plans.length || saving;
+      exportButton.onclick = () => {
+        feedback(exchangeMessage,'');
+        try {
+          download(exportPlan(plan.weekStart,edition),'hybrid-training-plan-'+plan.weekStart+'-');
+          feedback(exchangeMessage,'Файл редакции подготовлен.','success');
+        } catch(error) { feedback(exchangeMessage,error.message,'error'); }
+      };
+      exportAll.onclick = () => {
+        try {
+          download(exportPlans(plans,new Date().toISOString()),'hybrid-training-weekly-plans-');
+          feedback(exchangeMessage,'Файл всех планов подготовлен.','success');
+        } catch(error) { feedback(exchangeMessage,error.message,'error'); }
+      };
     }
 
     function render() {
@@ -274,18 +386,33 @@
           new Option('Редакция ' + (index + 1) + ' · ' + editionDate.format(new Date(item.createdAt)), item.id)).reverse());
         revisionsSelect.value = revision.id;
       }
-      importInput.disabled = saving || !state.available;
-      exportButton.disabled = !revision || saving;
-      exportButton.onclick = () => {
-        exchangeMessage.textContent = '';
-        try { downloadPlan(exportPlan(selected,revision)); } catch(error) { exchangeMessage.textContent=error.message; }
-      };
+      renderExchange(state);
       renderReport(state, plan, revision);
+      deleteButton.hidden = !plan || !state.available;
+      deleteButton.disabled = saving;
+      deleteButton.onclick = async () => {
+        if (saving || !read().available || !plan ||
+            !window.confirm('Удалить план на неделю ' + title(plan.weekStart) + ' и все его редакции?')) return;
+        saving = deleteButton.disabled = true;
+        try {
+          const result = await deletePlan(plan.weekStart,plan.id,plan.revisions.at(-1)?.id);
+          if (result.saved) {
+            weekNavigation(plan.weekStart);
+            feedback(message,'План и его редакции удалены.','success');
+          } else feedback(message,result.error ?? 'Не удалось удалить план.','error');
+        } catch(error) { feedback(message,error.message,'error'); }
+        finally { saving = false; render(); }
+      };
       form.hidden = !canEdit;
-      if (!canEdit) return;
-      if (editorWeek !== selected || editorRevision !== latest?.id) {
+      if (!canEdit) {
+        if (editorWeek !== selected || revision?.id !== latest?.id) management.open = false;
+        return;
+      }
+      if (editorWeek !== selected || editorRevision !== latest?.id || editorCatalog !== state.catalog) {
+        if (editorWeek !== selected || editorRevision !== latest?.id) management.open = !latest;
         editorWeek = selected;
         editorRevision = latest?.id;
+        editorCatalog = state.catalog;
         fillEditor(latest);
       }
       const previous = [...plans].filter(item => item.weekStart < selected && approved(item))
@@ -293,7 +420,7 @@
       copy.hidden = !previous;
       copy.onclick = () => {
         fillEditor(approved(previous));
-        message.textContent = 'Цели перенесены в форму. Проверь их перед подтверждением.';
+        feedback(message,'Цели перенесены в форму. Проверь их перед подтверждением.');
         sessions.focus();
       };
     }
@@ -309,7 +436,7 @@
         loadExercises = state.catalog;
       }
       const result = summarize(start, revision, state.history, activeReferences(state.references), state.draft);
-      const collapsed = state.preferences?.collapsedHint === true;
+      const collapsed = state.preferences?.collapsedHint !== false;
       hintButton.setAttribute('aria-expanded', String(!collapsed));
       hintBody.hidden = collapsed;
       hintBody.replaceChildren(el('p', 'Предварительно, с черновиком'), el('p', 'Тренировки · ' + counts(result.sessions)));
@@ -334,12 +461,15 @@
       render();
       revisionsSelect.focus();
     };
+    $('#weekly-open-data').onclick = () => openData();
+    exportWeek.onchange = exportEdition.onchange = () => renderExchange(read());
     importInput.onchange = async () => {
       const ticket = ++fileRead, file = importInput.files[0];
       importInput.value = '';
       preview.hidden = true;
       preview.replaceChildren();
-      exchangeMessage.textContent = '';
+      feedback(exchangeMessage,'');
+      openImported.hidden = true;
       if (!file || saving || !read().available) return;
       try {
         if (file.size > maxPlanBytes) throw Error('Размер файла плана превышает 256 КБ.');
@@ -361,22 +491,25 @@
           saving = apply.disabled = importInput.disabled = true;
           try {
             const result = await importPlan(plan, previous?.id ?? null);
-            if (result.error) { exchangeMessage.textContent=result.error; return; }
+            if (result.error) { feedback(exchangeMessage,result.error,'error'); return; }
             if (result.saved || result.unchanged) {
               preview.hidden = true;
               preview.replaceChildren();
               weekNavigation(plan.weekStart);
-              exchangeMessage.textContent=result.unchanged?'Такой план уже утверждён.':'План импортирован.';
+              exportWeek.value = plan.weekStart;
+              openImported.hidden = false;
+              openImported.onclick = () => { weekNavigation(plan.weekStart); openPlan(); };
+              feedback(exchangeMessage,result.unchanged?'Такой план уже утверждён.':'План импортирован.','success');
             } else {
-              exchangeMessage.textContent='Не удалось сохранить план. Открой приложение заново и повтори импорт.';
+              feedback(exchangeMessage,'Не удалось сохранить план. Открой приложение заново и повтори импорт.','error');
             }
-          } catch(error) { exchangeMessage.textContent=error.message; }
-          finally { saving = apply.disabled = false; render(); }
+          } catch(error) { feedback(exchangeMessage,error.message,'error'); }
+          finally { saving = false; apply.disabled = !read().available; render(); }
         }, 'primary');
         apply.id = 'weekly-import-confirm';
         preview.append(apply, btn('Отмена', () => { preview.hidden=true; preview.replaceChildren(); }, 'secondary'));
         preview.hidden = false;
-      } catch(error) { if (ticket === fileRead) exchangeMessage.textContent=error.message; }
+      } catch(error) { if (ticket === fileRead) feedback(exchangeMessage,error.message,'error'); }
     };
     add.onclick = () => addGoal().focus();
     form.onsubmit = async event => {
@@ -384,7 +517,7 @@
       if (saving || !read().available || form.hidden) return;
       const rows = [...goalList.children];
       let goals;
-      try { goals = rows.map(values); } catch (error) { message.textContent = error.message; return; }
+      try { goals = rows.map(values); } catch (error) { feedback(message,error.message,'error'); return; }
       const seen = new Set();
       for (const [index, goal] of goals.entries()) {
         const key = JSON.stringify([goal.exerciseId, goal.block, goal.mode]);
@@ -397,13 +530,17 @@
         seen.add(key);
       }
       saving = confirmBtn.disabled = true;
-      message.textContent = '';
+      feedback(message,'');
       try {
         const result = await confirm(selected, sessions.valueAsNumber, goals);
-        if (result.saved) render();
-        message.textContent = result.error ?? (result.saved ? 'План подтверждён.' : '');
+        if (result.saved) {
+          render();
+          management.open = false;
+        }
+        feedback(message,result.error ?? (result.saved ? 'План подтверждён.' : ''),
+          result.error ? 'error' : result.saved ? 'success' : '');
       } catch (error) {
-        message.textContent = error.message;
+        feedback(message,error.message,'error');
       } finally {
         saving = confirmBtn.disabled = false;
       }
@@ -422,7 +559,8 @@
     function restore(plan, revision) {
       weekNavigation(plan.weekStart);
       fillEditor(revision);
-      message.textContent = 'Редакция из конфликтной копии. Проверь её и подтверди план.';
+      management.open = true;
+      feedback(message,'Редакция из конфликтной копии. Проверь её и подтверди план.');
       sessions.focus();
     }
 

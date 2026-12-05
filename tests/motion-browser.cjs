@@ -1,3 +1,4 @@
+const {openDetails}=require('./log-ui.cjs');
 const { waitForAsync } = require('./storage-wait.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
@@ -179,7 +180,7 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    await graph.locator('.chart-point[tabindex="0"]').press('ArrowLeft');
    assert.match(await page.locator('#stats-graph .chart-readout').innerText(),/8 ноября/);
    await screenshot('stats');
-   await page.locator('#stats-activity-panel > summary').click();
+   await openDetails(page,'#stats-week-details');await page.locator('#stats-activity-panel > summary').click();
    await assertWidths('Статистика');
    const cells=page.locator('.activity-cell');
    assert.equal(await cells.count(),365);

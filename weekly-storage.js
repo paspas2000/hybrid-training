@@ -80,8 +80,9 @@
     list(plan.goals, 1000, (goal) => {
       validateGoal(goal);
       if (!goal.block) throw Error('Для каждой цели укажи блок A–F.');
-      const group = Hybrid.catalogGroupsForExercise(goal.exerciseId).find(item => item.sectionId === goal.block);
-      if (!group) throw Error('Упражнение «' + goal.exerciseId + '» отсутствует в указанном блоке актуального каталога.');
+      if (!Hybrid.catalogExerciseIds(goal.block).includes(goal.exerciseId)) {
+        throw Error('Упражнение «' + goal.exerciseId + '» отсутствует в указанном блоке актуального каталога.');
+      }
     }, goalKey);
     return plan;
   }
@@ -101,8 +102,25 @@
       plannedSessions:revision.plannedSessions,goals:revision.goals});
   }
 
+  function exportPlans(plans, exportedAt) {
+    Hybrid.storageModel.plans(plans);
+    return {app:'hybrid-training',kind:'weekly-plans',schemaVersion:1,exportedAt,plans};
+  }
+
+  function removePlan(state, start, id, revisionId) {
+    const plan = state.plans?.find(item => item.weekStart === start);
+    if (!plan || plan.id !== id || plan.revisions.at(-1)?.id !== revisionId) {
+      throw Error('План изменился. Открой актуальную неделю перед удалением.');
+    }
+    // Frozen references describe historical workload and can be used by other weeks.
+    return settings({ plans: state.plans.filter(item => item !== plan) });
+  }
+
   function previewPlan(state, file, today) {
     const plan = validatePlanFile(file);
+    const available = new Set(Hybrid.catalogExerciseIds(null, state.catalog));
+    const hidden = plan.goals.find(goal => !available.has(goal.exerciseId));
+    if (hidden) throw Error('Упражнение «' + hidden.exerciseId + '» скрыто в локальном каталоге.');
     const current = weekStart(today);
     if (plan.weekStart !== current && plan.weekStart !== shiftDay(current,7)) {
       throw Error('Импорт доступен для текущей или следующей недели.');
@@ -131,5 +149,6 @@
     });
   }
 
-  Hybrid.weeklyStorage = { keys, settings, activeReferences, due, activate, confirm, recoverable, maxPlanBytes, parsePlanFile, exportPlan, previewPlan, importPlan };
+  Hybrid.weeklyStorage = { keys, settings, activeReferences, due, activate, confirm, recoverable,
+    maxPlanBytes, parsePlanFile, exportPlan, exportPlans, previewPlan, importPlan, removePlan };
 })();

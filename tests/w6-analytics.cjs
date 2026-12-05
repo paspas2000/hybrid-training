@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'), fs=require('node:fs'),vm=require('node:vm');
 const c=vm.createContext({window:{}});
-for(const f of ['data','timing','running-engine','storage-model','model','history-facts','simple-stats','weekly-plan','weekly-storage','analytics']){vm.runInContext(fs.readFileSync(f+'.js','utf8'),c);if(f==='data')c.Hybrid=c.window.Hybrid;}
+for(const f of ['data','timing','running-engine','storage-model','model','history-facts','simple-stats','weekly-plan','weekly-storage','analytics','analytics-export']){vm.runInContext(fs.readFileSync(f+'.js','utf8'),c);if(f==='data')c.Hybrid=c.window.Hybrid;}
 const h=c.Hybrid, {week,progress}=h.analytics;
 const ex=(id,records,extra={})=>({exerciseId:id,name:id,records,...extra}), sec=(id,...exercises)=>({id,exercises});
 const w=(date,...sections)=>({id:date,date,sections});
@@ -314,3 +314,38 @@ assert.equal(intervalReleaseWeek.sessions.fact,1);
 assert.equal(intervalReleaseWeek.goals[0].fact,3000);
 assert.equal(h.weeklyPlan.summarize(releaseStart,intervalReleaseRevision,intervalReleaseHistory,[]).goals[0].fact,3000);
 console.log('PASS: interval preparation is excluded from session counts; interrupted measured work is retained.');
+
+const analysisDay='2026-11-25',analysisStart='2026-11-23',stampedAt=analysisDay+'T12:00:00Z';
+const analysisHistory=[
+ w('2026-11-24',sec('upper',ex('bench',[{weightKg:75,reps:5},{weightKg:80,reps:15},
+   {weightKg:82.5,reps:10},{reps:5}],{recording:h.recording.resolve({id:'bench'})}))),
+ run,interval
+];
+const goal={block:'upper',exerciseId:'bench',metric:'reps',target:30,intensity:{weightKg:80,basis:'total'}};
+const revisions=[{id:'one',status:'approved',plannedSessions:2,goals:[goal]},
+ {id:'two',status:'approved',plannedSessions:2,goals:[{...goal,target:25}]}];
+const analysisPlans=[{id:'one',weekStart:analysisStart,revisions}];
+const analysisState={history:analysisHistory,plans:analysisPlans,references:[],revision:2,draft:{note:'transient'}};
+const original=JSON.stringify(analysisState);
+const json=JSON.parse(JSON.stringify(h.analyticsExport.build(analysisState,analysisDay,stampedAt)));
+assert.equal(JSON.stringify(analysisState),original);
+assert.equal(json.kind,'analytics');
+assert.equal(json.asOf,analysisDay);
+assert.equal(json.sourceRevision,2);
+assert.equal(Object.hasOwn(json,'draft'),false);
+const [planned,amended]=json.planExecution[0].revisions;
+assert.equal(planned.goals[0].fact,35);
+assert.equal(planned.goals[0].onTarget.fact,25);
+assert.equal(planned.goals[0].intensityVolumes.unknown,5);
+assert.equal(planned.completedGoals.fact,0);
+assert.equal(amended.completedGoals.fact,1);
+assert.deepEqual(planned.goals,JSON.parse(JSON.stringify(h.weeklyPlan.summarize(analysisStart,revisions[0],analysisHistory,[]).goals)));
+assert.deepEqual(json.progress.weeks[0],JSON.parse(JSON.stringify(week(analysisStart,analysisHistory,analysisPlans,[]))));
+for(const exercise of json.progress.exercises)for(const period of exercise.periods)for(const metric of period.metrics){
+ const expected=progress(analysisHistory,{block:exercise.block,exerciseId:exercise.exerciseId,period:period.period,
+   metric:metric.id,end:analysisDay,allSeries:true});
+ assert.deepEqual(metric.series,JSON.parse(JSON.stringify(expected.allSeries)));
+ assert.equal(metric.start,expected.start);
+ assert.equal(metric.end,expected.end);
+}
+console.log('PASS: versioned analytical export preserves W5 evidence and matches W6 periods and comparable series.');

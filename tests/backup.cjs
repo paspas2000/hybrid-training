@@ -8,6 +8,7 @@ const original=source.slice(source.indexOf('function validateDefinition(d){'),so
 vm.runInContext(`const {model,sections}=Hybrid,{keys}=model;const clone=x=>JSON.parse(JSON.stringify(x));const sectionDefinition=id=>[...sections,...Hybrid.legacySections].find(s=>s.id===id);const count=w=>w.sections.reduce((n,s)=>n+s.exercises.length,0),empty=w=>!count(w)&&!w.note&&!w.sessionRpe&&!Object.keys(w.sectionRpe||{}).length&&!(w.groups?.length)&&!Hybrid.timing.has(w);let catalog=[],localEditing=null;function editingState(){return localEditing} ${original}\nthis.oracle={validateBackup,planImport,set:(c,e)=>{catalog=c;localEditing=e}};`,ctx);
 const {model:m,backup:b}=ctx.Hybrid,oracle=ctx.oracle,copy=x=>JSON.parse(JSON.stringify(x));
 function outcome(fn){try{return {value:JSON.stringify(fn())}}catch(e){return {error:e.message}}}
+assert.throws(()=>b.validateBackup({app:'hybrid-training',kind:'analytics',schemaVersion:1,history:[]}),/резервную копию/);
 function compare(a,c){assert.deepEqual(a,c)}
 function validate(raw){const before=JSON.stringify(raw);sequence=0;const old=outcome(()=>oracle.validateBackup(raw));sequence=0;const next=outcome(()=>b.validateBackup(raw));compare(next,old);assert.equal(JSON.stringify(raw),before);return next.error?null:JSON.parse(next.value)}
 const draft=copy(m.empty());draft.date='2026-01-01';const workout={...copy(draft),id:'workout-1',completedAt:'2026-01-01T10:00:00Z'};

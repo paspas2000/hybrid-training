@@ -400,6 +400,12 @@ window.Hybrid = {
     h.libraryStatus[id] = profile.status;
     if (group) profile.sectionId = group.sectionId;
   }
+  h.catalogExerciseIds = (block, catalog = []) => {
+    const hidden = new Set(catalog.filter(entry => entry.status === 'hidden').map(entry => entry.id));
+    const ids = block ? new Set(h.catalogGroups.filter(group => group.sectionId === block)
+      .flatMap(group => group.exerciseIds)) : h.activeExerciseIds;
+    return [...ids].filter(id => !hidden.has(id));
+  };
   h.personalLibrary = Object.fromEntries(h.sections.map(section => [section.id, {
     main: h.catalogGroups.filter(group => group.sectionId === section.id && !group.additional).flatMap(group => group.exerciseIds),
     additional: h.catalogGroups.filter(group => group.sectionId === section.id && group.additional).flatMap(group => group.exerciseIds)

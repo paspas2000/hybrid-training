@@ -1,3 +1,4 @@
+const {openDetails}=require('./log-ui.cjs');
 const { waitForAsync } = require('./storage-wait.cjs');
 const {openRecord,beginEntry}=require('./log-ui.cjs');
 const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
@@ -11,12 +12,22 @@ const expectedFolders = [
   ['anaerobic', ['repeated', 'repeated-extra']],
   ['endurance', ['aerobic']]
 ];
+const active=await page.evaluate(()=>({
+  all:[...Hybrid.activeExerciseIds].sort(),
+  blocks:Object.fromEntries(Hybrid.sections.map(section=>[section.id,Hybrid.catalogGroups
+    .filter(group=>group.sectionId===section.id).flatMap(group=>group.exerciseIds).sort()]))
+}));
+const pickerIds=()=>page.locator('#exercise-options .picker-option-row')
+  .evaluateAll(rows=>rows.map(row=>row.dataset.exerciseId).sort());
+const optionIds=selector=>page.locator(selector+' option')
+  .evaluateAll(options=>options.map(option=>option.value).filter(Boolean).sort());
 for (const [id, groups] of expectedFolders) {
   await open(id);
   await picker();
   const currentGroups = page.locator('#exercise-options > .catalog-folder');
   assert.deepEqual(await currentGroups.evaluateAll(folders => folders.map(folder => folder.dataset.catalogGroup)), groups, id);
-  assert.equal(await page.locator('.catalog-folder').count(), id === 'anaerobic' ? 10 : 9);
+  assert.equal(await page.locator('.catalog-folder').count(), groups.length);
+  assert.deepEqual(await pickerIds(),active.blocks[id],id);
   if (id === 'skill') assert.equal(await page.locator('[data-exercise-id="kb-rotational-swing"]').count(), 0);
   if (id === 'anaerobic') {
     const extra = page.locator('#exercise-options > [data-catalog-group="repeated-extra"]');
@@ -29,7 +40,24 @@ for (const [id, groups] of expectedFolders) {
   }
   await page.locator('#close-picker').click();
 }
-await open('lower');await picker();await page.locator('#custom-name').fill('Моя тяга');await page.locator('#custom-equipment').selectOption('bodyweight');await page.locator('#custom-form button[type=submit]').click();await beginEntry(page);await page.locator('#compact-fields input').nth(1).fill('5');await page.locator('#compact-save').click();await page.locator('#finish').click();await page.waitForFunction(()=>!document.querySelector('#history-view').hidden);await page.locator('[data-view=data]').click();await page.locator('#profile-exercise').selectOption({label:'Моя тяга'});const customId=await page.locator('#profile-exercise').inputValue();await page.locator('#profile-status').selectOption('hidden');await page.getByRole('button',{name:'Сохранить упражнение',exact:true}).click();await page.getByText('Профиль сохранён. История не удалена.',{exact:true}).waitFor();await page.locator('[data-view=today]').click();await open('lower');await picker();await page.locator('#exercise-search').fill('Моя тяга');assert.equal(await page.locator('.exercise-option').count(),0);await page.locator('#close-picker').click();
+await picker();
+await page.locator('#picker-filters > summary').click();
+await page.locator('#picker-section').selectOption('');
+assert.deepEqual(await pickerIds(),active.all);
+await page.locator('#close-picker').click();
+await page.locator('[data-view=data]').click();
+assert.deepEqual(await optionIds('#profile-exercise'),active.all);
+await page.evaluate(()=>{
+  const key='hybrid:interval-settings:'+new URL('.',location.href).pathname;
+  localStorage.setItem(key,JSON.stringify({exercises:[{exerciseId:'jumping-jack',work:17,rest:4,rounds:2}]}));
+});
+await page.reload();
+await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);
+await open('anaerobic');
+const intervalExercise=page.locator('#interval-exercises select').first();
+assert.equal(await intervalExercise.inputValue(),'');
+assert.deepEqual(await optionIds('#interval-exercises select'),active.all);
+await open('lower');await picker();await page.locator('#custom-name').fill('Моя тяга');await page.locator('#custom-equipment').selectOption('bodyweight');await page.locator('#custom-form button[type=submit]').click();await beginEntry(page);await page.locator('#compact-fields input').nth(1).fill('5');await page.locator('#compact-save').click();await page.locator('#finish').click();await page.waitForFunction(()=>!document.querySelector('#history-view').hidden);await page.locator('[data-view=data]').click();await openDetails(page,'#library-settings-panel');await page.locator('#profile-exercise').selectOption({label:'Моя тяга'});const customId=await page.locator('#profile-exercise').inputValue();await page.locator('#profile-status').selectOption('hidden');await page.getByRole('button',{name:'Сохранить упражнение',exact:true}).click();await page.getByText('Профиль сохранён. История не удалена.',{exact:true}).waitFor();await page.locator('[data-view=today]').click();await open('lower');await picker();await page.locator('#exercise-search').fill('Моя тяга');assert.equal(await page.locator('.exercise-option').count(),0);await page.locator('#close-picker').click();
 await open('capacity');await page.locator('#add-group').click();await page.locator('#group-name').fill('Два круга');assert(!(await page.locator('#group-rounds').isVisible()));await page.locator('#group-form button[type=submit]').click();
 await page.locator('#exercise-search').fill('Фермерская прогулка');await page.locator('.exercise-option').click();assert(await page.locator('#picker').isVisible());await page.locator('.exercise-option').click();await page.locator('#exercise-search').fill('Фронтальный присед');await page.locator('.exercise-option').first().click();await page.locator('#close-picker').click();assert.equal(await page.locator('.circuit-exercise').count(),2);assert.equal(await page.locator('#picker-section').inputValue(),'capacity');
 await beginEntry(page);
@@ -73,5 +101,35 @@ const legacyComplex={...structuredClone(complex),schemaVersion:2};
 delete legacyComplex.lifecycle;
 for(const version of [2,3]){const w={...legacyComplex,id:'old-v'+version};const old={app:'hybrid-training',schemaVersion:version,history:[w],catalog:[],templates:[],draft:null};await page.locator('#import-file').setInputFiles({name:'old.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(old))});await page.locator('#confirm-import').click();await page.getByText('Добавлено тренировок: 1.',{exact:true}).waitFor();await waitForAsync(page, async v=>(await Hybrid.db.read()).history.some(w=>w.id==='old-v'+v),version)}
 const before=await page.evaluate(()=>Hybrid.db.read()),conflict={app:'hybrid-training',schemaVersion:8,history:[{...legacyComplex,id:'old-v2',note:'Конфликт'}]};await page.locator('#import-file').setInputFiles({name:'conflict.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(conflict))});await page.getByText('Конфликт: тренировки с одинаковым ID отличаются. Импорт отменён.',{exact:true}).waitFor();assert.equal(await page.locator('#confirm-import').count(),0);assert.deepEqual((await page.evaluate(()=>Hybrid.db.read())).history,before.history);
-await page.locator('[data-view=stats]').click();await page.locator('#stats-exercises-panel > summary').click();await page.locator('[data-lab-block=lower]').click();await page.getByText('Настройки графика',{exact:true}).click();await page.locator('#stats-search').fill('Моя тяга');await page.locator('#stats-exercise').selectOption(customId);await page.locator('#stats-metric').selectOption('reps');assert.equal(await page.locator('#stats-graph svg').count(),1);assert.equal(errors.length,0,errors.join('\n'));console.log('PASS: five blocks with the requested catalogue, custom/hide without history loss, compact multi-select complex, per-round edits/reload, round copy/delete/undo, no duplicated stats, inherited block, complete export, v2/v3 imports and atomic conflict rejection.');
+await page.evaluate(async()=>{
+ const old=Hybrid.model.empty();
+ old.id='older-catalog-record';
+ old.completedAt=old.date+'T09:00:00Z';
+ old.sections.find(section=>section.id==='lower').exercises.push({
+  id:'old-squat',exerciseId:'squat',name:'Старый присед',note:'',
+  records:[{id:'old-squat-set',weightKg:60,reps:5}]
+ });
+ await Hybrid.db.finish(Hybrid.model.validate(old,true));
+});
+await page.reload();
+await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);
+const stored=await page.evaluate(()=>Hybrid.db.read());
+assert(stored.history.some(w=>w.sections.some(s=>s.exercises.some(e=>e.exerciseId===customId))));
+assert(stored.history.some(w=>w.id==='older-catalog-record'));
+const oldMetrics=await page.evaluate(()=>Hybrid.db.read().then(({history})=>
+ Hybrid.analytics.progress(history,{block:'lower',exerciseId:'squat',metric:'reps',period:'all'}).points.map(point=>point.value)));
+assert.deepEqual(oldMetrics,[5]);
+await page.locator('[data-view=stats]').click();
+await openDetails(page,'#stats-exercises-panel');
+for(const [id,ids] of Object.entries(active.blocks)){
+ await page.locator('[data-lab-block='+id+']').click();
+ assert.deepEqual(await optionIds('#stats-exercise'),ids,id);
+}
+await page.locator('[data-lab-block=lower]').click();
+await page.getByText('Настройки графика',{exact:true}).click();
+await page.locator('#stats-search').fill('Моя тяга');
+assert.deepEqual(await optionIds('#stats-exercise'),[]);
+assert.deepEqual((await page.evaluate(()=>Hybrid.db.read())).history,stored.history);
+assert.equal(errors.length,0,errors.join('\n'));
+console.log('PASS: active catalog in pickers and statistics, retained historical calculations, custom visibility, mixed complexes, per-round edits, backup and import.');
 }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

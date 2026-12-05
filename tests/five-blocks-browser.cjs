@@ -1,8 +1,10 @@
+const {openDetails}=require('./log-ui.cjs');
 const {openRecord,writeResult}=require('./log-ui.cjs');
 const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 (async()=>{const root=process.cwd(),server=http.createServer((req,res)=>{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);const file=path.join(root,pathname==='/'?'index.html':pathname);if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return}fs.readFile(file,(err,data)=>{if(err){res.writeHead(404).end();return}res.setHeader('Content-Type',({'.js':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json'})[path.extname(file)]||'text/plain');res.end(data)})});await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;try{browser=await chromium.launch({channel:process.env.HYBRID_BROWSER||'chrome',headless:true, chromiumSandbox: true});const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
 const url='http://127.0.0.1:'+server.address().port;
-await page.clock.setFixedTime(new Date('2026-11-06T10:00:00Z'));
+// Keep Date.now and performance.now synchronized while workout timers run.
+await page.clock.install({time:new Date('2026-11-06T10:00:00Z')});
 await page.goto(url);
 await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);
 page.on('dialog',dialog=>dialog.accept());
@@ -71,16 +73,21 @@ await page.locator('#finish').click();
 await page.waitForFunction(()=>!document.querySelector('#history-view').hidden);
 let data=await page.evaluate(()=>Hybrid.db.read());
 assert.equal(data.history.length,1);
-assert.equal(data.history[0].sections[0].exercises[0].records[1].reps,0);
+assert.deepEqual(data.history[0].sections[0].exercises[0].records.map(record=>[record.weightKg,record.reps]),[[60,3],[90,0]]);
 await page.locator('[data-view=today]').click();await open('skill');await add('barbell-snatch','Рывок штанги');
 await writeResult(page,{weightKg:65,reps:1});
 await writeResult(page,{weightKg:95,reps:0});
 await page.waitForFunction(()=>!document.querySelector('#compact-entry').hasAttribute('data-saving'));
+const attempts=await page.evaluate(async()=> (await Hybrid.db.read()).draft.sections.find(section=>section.id==='skill')
+ ?.exercises.find(exercise=>exercise.exerciseId==='barbell-snatch')?.records.map(record=>
+   [Number(record.weightKg),Number(record.reps)]));
+assert.deepEqual(attempts,[[65,1],[95,0]]);
 await open('anaerobic');await add('burpee','Бёрпи');
 assert.equal(await page.locator('#compact-fields input').count(),2);
 await writeResult(page,{reps:10,durationSec:'0:30'});
 await page.locator('#finish').click();await page.waitForFunction(()=>!document.querySelector('#history-view').hidden);
 await page.locator('[data-view=stats]').click();
+await openDetails(page,'#stats-week-details');
 const patterns=page.locator('#stats-patterns-panel');
 await patterns.locator(':scope > summary').click();
 const rotation=patterns.locator('.movement-pattern').filter({has:page.getByText('Ротация',{exact:true})});
@@ -94,7 +101,7 @@ for(const width of [320,390,768,1280]){
 await page.setViewportSize({width:390,height:844});
 await patterns.evaluate(node=>node.scrollIntoView({block:'start'}));
 await page.screenshot({path:path.join(output,'hybrid-rotation-patterns.png'),animations:'disabled',scale:'css'});
-await page.locator('#stats-exercises-panel > summary').click();await page.locator('[data-lab-block=skill]').click();await page.locator('#stats-exercise').selectOption('barbell-snatch');
+await openDetails(page,'#stats-exercises-panel');await page.locator('[data-lab-block=skill]').click();await page.locator('#stats-exercise').selectOption('barbell-snatch');
 await page.locator('#stats-metric').selectOption('weight');
 const protocol=page.locator('#stats-protocol');assert.equal(await protocol.locator('option').count(),1);
 const maxima=await page.locator('#stats-graph circle').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')));
@@ -114,16 +121,23 @@ await page.locator('#import-file').setInputFiles({name:'old.json',mimeType:'appl
 await page.locator('#confirm-import').click();await page.getByText('Добавлено тренировок: 1.',{exact:true}).waitFor();
 await page.locator('[data-view=stats]').click();
 assert.match(await rotation.locator('summary').innerText(),/Есть записи/);
-for(const [block,name,weight] of [['skill','Старый мах','10 кг'],['anaerobic','Вращательный мах гирей двумя руками','12 кг']]){
- await page.locator('[data-lab-block='+block+']').click();
- const exercise=page.locator('#stats-exercise');
- await exercise.selectOption('kb-rotational-swing');
- assert.equal(await exercise.locator('option:checked').innerText(),name);
- await page.locator('#stats-metric').selectOption('weight');
- assert.match(await page.locator('#stats-graph .chart-readout').innerText(),new RegExp(weight));
- assert.equal(await page.locator('#stats-graph circle').count(),1);
-}
-await page.locator('#stats-workout-panel > summary').click();await page.locator('#stats-workout').selectOption('old-four');
+const exercise=page.locator('#stats-exercise');
+await page.locator('[data-lab-block=skill]').click();
+assert.equal(await exercise.locator('option[value=kb-rotational-swing]').count(),0);
+await openDetails(page,'.chart-settings');
+const overview=page.locator('#progress-block-overview');
+await overview.locator(':scope > summary').click();
+const historicalSwing=overview.locator('.progress-overview-exercise').filter({hasText:'Старый мах'});
+await historicalSwing.locator('summary').click();
+assert.match(await historicalSwing.innerText(),/10 кг/);
+await overview.locator(':scope > summary').click();
+await page.locator('[data-lab-block=anaerobic]').click();
+await exercise.selectOption('kb-rotational-swing');
+assert.equal(await exercise.locator('option:checked').innerText(),'Вращательный мах гирей двумя руками');
+await page.locator('#stats-metric').selectOption('weight');
+assert.match(await page.locator('#stats-graph .chart-readout').innerText(),/12 кг/);
+assert.equal(await page.locator('#stats-graph circle').count(),1);
+await openDetails(page,'#stats-week-details');await page.locator('#stats-workout-panel > summary').click();await page.locator('#stats-workout').selectOption('old-four');
 assert.equal(await page.locator('.time-legend-row').count(),6);
 assert((await page.locator('.time-legend-row').filter({hasText:'Сила ног'}).innerText()).includes('Нет времени'));
 assert((await page.locator('.time-legend-row').filter({hasText:'Сила верха'}).innerText()).includes('Нет времени'));

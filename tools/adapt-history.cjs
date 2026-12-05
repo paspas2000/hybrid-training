@@ -40,6 +40,7 @@ function stableJson(value) {
 }
 
 function validateEnvelope(source) {
+  if (source?.kind === 'analytics') throw Error('An analytical export is not a history migration source.');
   if (source?.app !== 'hybrid-training' || !Number.isInteger(source.schemaVersion) ||
       source.schemaVersion < 1 || source.schemaVersion > 9 || !Array.isArray(source.history) || source.history.length > 10000) {
     throw Error('Expected a Hybrid Training history export (JSON v1–8) or full snapshot (JSON v9).');

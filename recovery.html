@@ -16,14 +16,19 @@
   <script src="./full-backup.js" defer></script>
   <script src="./recovery.js" defer></script>
 </head>
-<body>
+<body class="recovery-page">
   <main>
-    <h1>Восстановление «Гибрида»</h1>
-    <p>Полный JSON включает историю, заметки, настройки и конфликтные копии.</p>
-    <p id="recovery-status" role="status">Открываем хранилище…</p>
-    <button id="recovery-export" class="primary" disabled>Скачать полный JSON</button>
-    <button id="recovery-record" class="secondary" disabled>Отметить экспорт сохранённым</button>
-    <a href="./index.html">Вернуться в дневник</a>
+    <h1>Восстановление</h1>
+    <section class="workout-surface recovery-card">
+      <h2>Резервная копия «Гибрида»</h2>
+      <p class="muted">Полный JSON включает историю, заметки, настройки и конфликтные копии.</p>
+      <p id="recovery-status" class="feedback" role="status">Открываем хранилище…</p>
+      <div class="action-row">
+        <button id="recovery-export" class="primary" disabled>Скачать полный JSON</button>
+        <button id="recovery-record" class="secondary" disabled>Отметить экспорт сохранённым</button>
+      </div>
+    </section>
+    <a class="text-button" href="./index.html">Вернуться в дневник</a>
   </main>
 </body>
 </html>

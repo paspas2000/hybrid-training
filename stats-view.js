@@ -4,7 +4,7 @@
  const { sections, model } = Hybrid;
  const { historyFacts, onlyUnconfirmedTiming } = Hybrid.historyFacts;
 
- function create(view, { getHistory, getSortedHistory, getProfiles, getWeekly, el, fmt, dateLabel, plural, blockId }) {
+ function create(view, { getHistory, getSortedHistory, getProfiles, getWeekly, exercises, el, fmt, dateLabel, plural, blockId }) {
   const $ = selector => view.querySelector(selector);
   let statsPeriod = 'rolling28', statsBlock = 'skill';
   let activityCells = [];
@@ -162,16 +162,20 @@
    const previous=Hybrid.analytics.week(Hybrid.weeklyPlan.shiftDay(selectedWeek,-7),history,data.plans||[],data.references||[]);
    $('#analytics-week-title').textContent=Hybrid.weeklyView.title(selectedWeek);
    const root=$('#analytics-week');root.replaceChildren();
+   const detail=$('#analytics-week-detail');detail.replaceChildren();
    const line=(label,value)=>{const box=el('div','','analytics-value');box.append(el('span',label),el('strong',value));return box};
    const display=value=>value==null?'—':fmt(value);
    const stat=el('div','','analytics-values');
-   stat.append(line('Тренировок',display(week.sessions.fact)),line('План',display(week.sessions.target)),line('Отклонение',week.sessions.delta==null?'—':(week.sessions.delta>0?'+':'')+fmt(week.sessions.delta)),line('Выполнение',week.sessions.percent==null?'—':fmt(week.sessions.percent)+'%'),line('Время',week.totalSeconds==null?'—':model.formatDuration(week.totalSeconds)));
+   stat.append(line('Тренировки',display(week.sessions.fact)),line('Прошлая неделя',display(previous.sessions.fact)),
+    line('Время',week.totalSeconds==null?'—':model.formatDuration(week.totalSeconds)));
    root.append(stat);
-   if(week.totalIncomplete)root.append(el('p','Время записано не для всех тренировок.','chart-caption'));
-   const comparison=el('p','Прошлая неделя · '+previous.sessions.fact+' тренировок'+(previous.totalSeconds==null?'':' · '+model.formatDuration(previous.totalSeconds)),'chart-caption');root.append(comparison);
+   if(week.totalIncomplete)detail.append(el('p','Время записано не для всех тренировок.','chart-caption'));
+   if(previous.totalSeconds!==null)detail.append(el('p','Время за прошлую неделю · '+model.formatDuration(previous.totalSeconds),'chart-caption'));
+   if(week.sessions.target!==null)detail.append(el('p','Тренировки по плану · '+week.sessions.fact+' / '+week.sessions.target+
+    (week.sessions.percent===null?'':' · '+fmt(week.sessions.percent)+'%')+' · отклонение '+(week.sessions.delta>0?'+':'')+week.sessions.delta,'chart-caption'));
    const bars=el('div','','analytics-bars');const max=Math.max(0,...week.blocks.map(item=>item.seconds||0));
-   for(const block of week.blocks){const row=el('div','','analytics-bar');row.style.setProperty('--block-color',blockColors[block.id]||'var(--accent)');const label=el('div');label.append(el('span',block.title),el('strong',block.seconds==null?'—':model.formatDuration(block.seconds)));const track=el('div','','analytics-bar-track'),fill=el('div','','analytics-bar-fill');fill.style.width=(max&&block.seconds!=null?block.seconds/max*100:0)+'%';track.append(fill);row.append(label,track);bars.append(row)}root.append(bars);
-   if(week.goals.length){const goals=el('div','','analytics-goals');goals.append(el('h3','Выполнение плана'));for(const goal of week.goals){const profile=getProfiles().find(item=>item.id===goal.exerciseId);const row=el('div','','analytics-goal');const goalDisplay=value=>display(value==null?null:goal.metric==='activeMs'?value/60000:value);row.append(el('strong',profile?.name||goal.exerciseId),el('span',(Hybrid.weeklyPlan.metrics[goal.metric]||goal.metric)+' · план '+goalDisplay(goal.target)+' · факт '+goalDisplay(goal.fact)+' · отклонение '+(goal.delta>0?'+':'')+goalDisplay(goal.delta)+' · '+(goal.percent==null?'—':fmt(goal.percent)+'%')));if(goal.onTarget)row.append(el('small',(goal.block==='anaerobic'?'По протоколу':'На цели и выше')+' · '+goalDisplay(goal.onTarget.fact)+' / '+goalDisplay(goal.target)+' · '+fmt(goal.onTarget.percent)+'%'));goals.append(row)}root.append(goals)}
+   for(const block of week.blocks){const row=el('div','','analytics-bar');row.style.setProperty('--block-color',blockColors[block.id]||'var(--accent)');const label=el('div');label.append(el('span',block.title),el('strong',block.seconds==null?'—':model.formatDuration(block.seconds)));const track=el('div','','analytics-bar-track'),fill=el('div','','analytics-bar-fill');fill.style.width=(max&&block.seconds!=null?block.seconds/max*100:0)+'%';track.append(fill);row.append(label,track);bars.append(row)}detail.append(bars);
+   if(week.goals.length){const goals=el('div','','analytics-goals');goals.append(el('h3','Выполнение плана'));for(const goal of week.goals){const profile=getProfiles().find(item=>item.id===goal.exerciseId);const row=el('div','','analytics-goal');const goalDisplay=value=>display(value==null?null:goal.metric==='activeMs'?value/60000:value);row.append(el('strong',profile?.name||goal.exerciseId),el('span',(Hybrid.weeklyPlan.metrics[goal.metric]||goal.metric)+' · план '+goalDisplay(goal.target)+' · факт '+goalDisplay(goal.fact)+' · отклонение '+(goal.delta>0?'+':'')+goalDisplay(goal.delta)+' · '+(goal.percent==null?'—':fmt(goal.percent)+'%')));if(goal.onTarget)row.append(el('small',(goal.block==='anaerobic'?'По протоколу':'На цели и выше')+' · '+goalDisplay(goal.onTarget.fact)+' / '+goalDisplay(goal.target)+' · '+fmt(goal.onTarget.percent)+'%'));goals.append(row)}detail.append(goals)}
   }
   $('#analytics-prev').addEventListener('click',()=>{selectedWeek=Hybrid.weeklyPlan.shiftDay(selectedWeek,-7);renderWeek();if(statsPeriod==='week')renderExerciseStats()});
   $('#analytics-next').addEventListener('click',()=>{selectedWeek=Hybrid.weeklyPlan.shiftDay(selectedWeek,7);renderWeek();if(statsPeriod==='week')renderExerciseStats()});
@@ -242,12 +246,13 @@
    $('#lab-block-name').textContent=sections.find(section=>section.id===statsBlock)?.title||'Все блоки';
    for(const button of $('#lab-blocks').children)button.setAttribute('aria-pressed',String(button.dataset.labBlock===statsBlock));
    const query=$('#stats-search').value.toLocaleLowerCase('ru').trim();
-   const available=new Map(Hybrid.analytics.exerciseOptions(getHistory(),statsBlock).map(item=>[item.id,item.name]));
+   const recorded=new Set(Hybrid.analytics.exerciseOptions(getHistory(),statsBlock).map(item=>item.id));
    select.replaceChildren(new Option('Выбери упражнение',''));
-   for(const [id,name] of [...available].sort((a,b)=>a[1].localeCompare(b[1],'ru'))){
+   for(const {id,name} of exercises(statsBlock).sort((a,b)=>a.name.localeCompare(b.name,'ru'))){
     if(name.toLocaleLowerCase('ru').includes(query))select.add(new Option(name,id));
    }
-   select.value=previous&&[...select.options].some(option=>option.value===previous)?previous:(select.options[1]?.value||'');
+   const available=[...select.options].slice(1);
+   select.value=(available.find(option=>option.value===previous)??available.find(option=>recorded.has(option.value))??available[0])?.value??'';
    renderExerciseOptions();
   }
   function renderMovementPatterns(){
@@ -273,7 +278,7 @@
     group.style.setProperty('--frequency-color',blockColors[section.id]);
     group.dataset.section=section.id;
     const list=el('ul','','exercise-frequency-list');
-    for(const [id,name] of section.exercises){
+    for(const {id,name} of exercises(section.id)){
      if(!main.has(id))continue;
      const item=frequency.get(id),count=item?.count28??0;
      let last='Нет записей';
@@ -295,13 +300,13 @@
      entry.append(row);
      list.append(entry);
     }
-    group.append(el('h3',section.title),list);
-    root.append(group);
+    if(list.childElementCount){
+     group.append(el('h3',section.title),list);
+     root.append(group);
+    }
    }
   }
   function renderExerciseOptions(){
-   const exercise=$('#stats-exercise');
-   $('#lab-exercise-name').textContent=exercise.selectedOptions[0]?.textContent||'Выбери упражнение';
    renderExerciseStats();
   }
   function progressOptions() {
@@ -347,13 +352,13 @@
     if(group.children.length)metric.append(group);
    }
    metric.value=result.metric??'';
-   metric.disabled=!metric.value;$('#lab-metric-name').textContent=metric.selectedOptions[0]?.textContent||'Нет данных';view.dataset.section=statsBlock;
+   metric.disabled=!metric.value;view.dataset.section=statsBlock;
    const context=$('#exercise-context');
    context.hidden=!result.start||!result.end;
    context.textContent=context.hidden?'':dateLabel(result.start)+(result.start===result.end?'':' — '+dateLabel(result.end));
    $('#exercise-key').hidden=true;$('#exercise-metrics').replaceChildren();$('#exercise-comparison').replaceChildren();
    renderBlockOverview();
-   if(!id){root.replaceChildren(el('p','Выбери упражнение из истории.','chart-caption chart-empty'));return}
+   if(!id){root.replaceChildren(el('p','Выбери упражнение.','chart-caption chart-empty'));return}
    const info=result.metrics.find(item=>item.id===metric.value),unit=info?.unit||'';
    const scale=unit==='мс'?1/60000:1,label=unit==='мс'?'мин':unit;
    const multiple=all.checked&&result.allSeries.length>1;
@@ -494,10 +499,6 @@
    $('#stats-search').value = '';
    statsBlock = row.closest('.frequency-group').dataset.section;
    renderStatsPicker();
-   if (![...exercise.options].some(option => option.value === id)) {
-    statsBlock = row.closest('.frequency-group').dataset.section;
-    renderStatsPicker();
-   }
    exercise.value = id;
    renderExerciseOptions();
    $('#stats-exercises-panel').open = true;

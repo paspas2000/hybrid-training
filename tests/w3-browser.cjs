@@ -1,3 +1,4 @@
+const {openDetails}=require('./log-ui.cjs');
 const { waitForAsync } = require('./storage-wait.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -248,7 +249,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await page.locator('#record-close').click();
 
   await page.locator('[data-view=data]').click();
-  await page.locator('#profile-exercise').selectOption(muscle);
+  await openDetails(page,'#library-settings-panel');await page.locator('#profile-exercise').selectOption(muscle);
   assert(await page.getByText('Запись: повторения с собственным весом и опциональным отягощением.', { exact: true }).isVisible());
   assert.equal(await page.locator('#profile-form #recording-type').count(), 0);
   await page.locator('[data-view=today]').click();

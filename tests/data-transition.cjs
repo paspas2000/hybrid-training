@@ -8,6 +8,8 @@ const { spawnSync } = require('node:child_process');
 const { adaptHistory } = require('../tools/adapt-history.cjs');
 const { source, workout, exercise, at } = require('./data-transition-fixture.cjs');
 
+assert.throws(()=>adaptHistory(JSON.stringify({app:'hybrid-training',kind:'analytics',schemaVersion:1,history:[]})),
+ /not a history migration source/);
 const input = source(), text = JSON.stringify(input);
 const { snapshot, report } = adaptHistory(text);
 assert(snapshot);

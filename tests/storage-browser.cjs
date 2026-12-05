@@ -1,4 +1,5 @@
 'use strict';
+const {openDetails}=require('./log-ui.cjs');
 
 const { chromium } = require('playwright');
 const { waitForStored } = require('./storage-wait.cjs');
@@ -726,7 +727,7 @@ async function recoveredProfile(context) {
   await openApp(b);
   for (const page of [a, b]) {
     await nav(page, 'data');
-    await page.locator('#profile-exercise').selectOption('custom:recovery-profile');
+    await openDetails(page,'#library-settings-panel');await page.locator('#profile-exercise').selectOption('custom:recovery-profile');
   }
   const saveProfile = page => page.getByRole('button', { name: 'Сохранить упражнение' });
   await a.locator('#profile-status').selectOption('additional');
@@ -738,7 +739,7 @@ async function recoveredProfile(context) {
   await b.getByRole('button', { name: 'Загрузить актуальные данные' }).click();
   await hiddenError(b);
   assert.equal(await b.locator('#profile-form').count(), 0);
-  await b.locator('#profile-exercise').selectOption('custom:recovery-profile');
+  await openDetails(b,'#library-settings-panel');await b.locator('#profile-exercise').selectOption('custom:recovery-profile');
   assert.equal(await b.locator('#profile-status').inputValue(), 'additional');
   assert.equal((await read(a)).catalog[0].status, 'additional');
 }

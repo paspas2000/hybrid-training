@@ -1,3 +1,4 @@
+const {openDetails}=require('./log-ui.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const http=require('node:http');
@@ -63,7 +64,7 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    delete old.sections.find(section=>section.id==='endurance').exercises[0].recording;
    await Hybrid.db.import([first,middle,last,old].map(workout=>Hybrid.model.validate(workout,true)),null,[],[]);
   });
-  await page.reload();await ready();await nav.click();await page.locator('#stats-exercises-panel > summary').click();
+  await page.reload();await ready();await nav.click();await openDetails(page,'#stats-exercises-panel');
   const output=process.env.HYBRID_SCREENSHOT_DIR||os.tmpdir();
   await fs.mkdir(output,{recursive:true});
   const screenshot=async view=>{
@@ -125,6 +126,7 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json
    }
   }
   await page.setViewportSize({width:390,height:844});
+  await openDetails(page,'#stats-week-details');
   const activity=page.locator('#stats-activity-panel');
   await activity.locator('summary').click();
   const activitySummary=activity.locator('#activity-recent');

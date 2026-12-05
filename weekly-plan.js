@@ -172,6 +172,15 @@
   }
 
   const approved = plan => plan?.revisions.findLast(revision => revision.status === 'approved');
+  const completionVolume = goal => goal.intensity ? goal.onTarget : goal;
+
+  function completedGoals(goals) {
+    const complete = goals.filter(goal => {
+      const volume = completionVolume(goal);
+      return volume?.fact != null && volume.fact >= volume.target;
+    }).length;
+    return progress(goals.length, complete);
+  }
 
   function summarize(start, revision, history, frozen, draft) {
     const end = shiftDay(start, 7);
@@ -203,5 +212,6 @@
     return { original: summarize(start, first, history, references), current: summarize(start, latest, history, references) };
   }
 
-  Hybrid.weeklyPlan = { compare, metrics, shiftDay, weekStart, approved, freezeReferences, summarize, qualified };
+  Hybrid.weeklyPlan = { compare, metrics, shiftDay, weekStart, approved, freezeReferences, summarize, qualified,
+    completionVolume, completedGoals, windowDays, thresholdRatio };
 })();

@@ -1,4 +1,5 @@
 'use strict';
+const {openDetails}=require('./log-ui.cjs');
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
@@ -109,7 +110,7 @@ async function assertOffline(context, page, origin, shell, expected) {
   await page.locator('.history-card[data-workout="shell-history"]').waitFor({ state: 'visible' });
   await page.locator('[data-view=stats]').click();
   if (await page.locator('#stats-week-panel').count()) {
-    await page.locator('#stats-exercises-panel > summary').click();
+    await openDetails(page,'#stats-exercises-panel');
     await page.locator('[data-lab-block=upper]').click();
   }
   await page.locator('#stats-exercise').selectOption('pullup');
