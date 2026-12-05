@@ -1,0 +1,15 @@
+{
+  "app": "hybrid-training",
+  "kind": "weekly-plan",
+  "schemaVersion": 1,
+  "weekStart": "2026-12-07",
+  "plannedSessions": 3,
+  "goals": [
+    {"exerciseId":"barbell-snatch","block":"skill","metric":"successfulAttempts","target":8,"intensity":{"weightKg":50,"basis":"total"}},
+    {"exerciseId":"front-squat","block":"lower","metric":"reps","target":24,"intensity":{"weightKg":70,"basis":"total"}},
+    {"exerciseId":"bench","block":"upper","metric":"reps","target":30,"intensity":{"weightKg":80,"basis":"total"}},
+    {"exerciseId":"farmer","block":"capacity","metric":"distanceM","target":100,"intensity":{"weightKg":24,"basis":"implement"}},
+    {"exerciseId":"burpee","block":"anaerobic","metric":"activeMs","target":180000,"intensity":{"workMs":30000,"restMs":15000}},
+    {"exerciseId":"run","block":"endurance","metric":"distanceM","target":3000,"mode":"treadmill","intensity":{"speedKmh":10}}
+  ]
+}

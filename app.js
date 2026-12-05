@@ -265,6 +265,15 @@ function confirmWeekly(start,sessions,goals){
   return {saved:await storeWeekly(change)};
  });
 }
+function importWeekly(file,expectedRevision){
+ return enqueue(async()=>{
+  let change;
+  try{
+   change=weeklyStorage.importPlan(weeklyData,file,expectedRevision,history,model.today(),uid,new Date().toISOString());
+  }catch(error){return {error:error.message}}
+  return change?{saved:await storeWeekly(change)}:{unchanged:true};
+ });
+}
 function setWeeklyHint(collapsedHint){
  return enqueue(()=>weeklyData.preferences?.collapsedHint===collapsedHint?false:storeWeekly({preferences:{collapsedHint}}));
 }
@@ -306,8 +315,9 @@ function editingState(){return editingWorkoutId?{workoutId:editingWorkoutId,base
 const timerSession=Hybrid.timerSession;
 let workoutTimer=null,stagedTimerDraft=null;
 let intervalTick,runningBusy,runningPageSuspended=false;
+let backgroundClock, resumeClockPending=false, timerMonoOffset=0;
 const supportsTimers=()=>db.version()>=3;
-const timerSample=()=>({mono:Math.round(performance.now()),wall:Date.now()});
+const timerSample=()=>({mono:Math.round(performance.now())+timerMonoOffset,wall:Date.now()});
 const activeDraft=()=>editingWorkoutId?editingOriginalDraft:draft;
 const needsTimerRecovery=(workout=draft)=>workout?.lifecycle?.state==='recoveryRequired';
 const timerView=()=>!ready||editingWorkoutId?null:timerSession.project(workoutTimer,timerSample());
@@ -368,9 +378,9 @@ async function commitTimer(change){
   }
  }
 }
-function refreshTimerCheckpoint(save=false){
- if(!ready||busy||!workoutTimer||runningPageSuspended)return;
- const sample=timerSample(),workout=activeDraft(),view=timerSession.project(workoutTimer,sample);
+function refreshTimerCheckpoint(save=false,sample=timerSample()){
+ if(!ready||busy||!workoutTimer||runningPageSuspended||backgroundClock)return;
+ const workout=activeDraft(),view=timerSession.project(workoutTimer,sample);
  const persist=save&&view&&workoutTimer.elapsedMs+view.elapsedMs!==workout.lifecycle.elapsedMs;
  const change=timerSession.checkpoint(workout,workoutTimer,sample,persist);
  if(change.workout!==workout)return commitTimer(change).catch(storageError);
@@ -378,7 +388,7 @@ function refreshTimerCheckpoint(save=false){
 }
 function syncIntervalTick(){
  clearTimeout(intervalTick);
- if(!ready||busy||!workoutTimer?.interval||activeDraft().intervalRuns.at(-1)?.status!=='running')return;
+ if(!ready||busy||backgroundClock||!workoutTimer?.interval||activeDraft().intervalRuns.at(-1)?.status!=='running')return;
  const view=timerSession.intervalView(workoutTimer,timerSample());
  intervalTick=setTimeout(()=>{
   try{refreshTimerCheckpoint()}catch(error){storageError(error)}
@@ -386,8 +396,43 @@ function syncIntervalTick(){
   syncIntervalTick();
  },Math.max(1,Math.min(100,view?.remainingMs??100)));
 }
+function suspendBlockClock(){
+ if(backgroundClock){
+  resumeClockPending=false;
+  return true;
+ }
+ if((!workoutTimer&&stagedTimerDraft?.lifecycle?.state!=='running')||workoutTimer?.running||
+    stagedTimerDraft?.runningRuns?.at(-1)?.status==='running')return false;
+ const sample=timerSample();
+ refreshTimerCheckpoint(true,sample);
+ backgroundClock={sample,workout:activeDraft()};
+ resumeClockPending=false;
+ clearTimeout(intervalTick);
+ return true;
+}
+function reconcileBlockClock(){
+ const sample=timerSample();
+ const gap=timerSession.suspensionGap(backgroundClock.sample,sample);
+ timerMonoOffset+=gap;
+ backgroundClock.sample={mono:sample.mono+gap,wall:sample.wall};
+ return backgroundClock.sample;
+}
+function resumeBlockClock(){
+ if(!backgroundClock)return false;
+ if(document.hidden)return true;
+ if(busy){resumeClockPending=true;return true}
+ const resume=workoutTimer&&!workoutTimer.running&&backgroundClock.workout===activeDraft();
+ const sample=resume?reconcileBlockClock():null;
+ backgroundClock=null;
+ resumeClockPending=false;
+ if(sample){
+  refreshTimerCheckpoint(true,sample);
+  syncIntervalTick();
+ }
+ return true;
+}
 function guardTimerClock(){
- if(runningPageSuspended)return true;
+ if(runningPageSuspended||backgroundClock)return true;
  if(workoutTimer&&!timerSession.project(workoutTimer,timerSample()))return refreshTimerCheckpoint();
 }
 function timerCommands(runsKey, commands, apply, view, makeId=uid) {
@@ -576,11 +621,14 @@ function setBusy(v,intervalEvents){
  }
  if(!v&&busy&&ready&&workoutTimer?.interval){
   const workout=activeDraft();
-  const released=timerSession.releaseInterval(workout,workoutTimer,timerSample());
+  // Keep the interval phase on hold while its checkpoint is being written.
+  const sample=backgroundClock?.workout===workout?reconcileBlockClock():timerSample();
+  const released=timerSession.releaseInterval(workout,workoutTimer,sample);
   if(released.workout!==workout)Object.assign(workout,released.workout);
   workoutTimer=released.runtime;
  }
  busy=v;
+ if(!v&&resumeClockPending)queueMicrotask(resumeBlockClock);
  if(intervalEvents&&ready&&!needsTimerRecovery(activeDraft()))intervalUI.publish(intervalEvents);
  const locked=v||!ready;
  const keepRunningControls=v&&!!ready&&!writeBlocked&&runningUI.pending()&&currentBlock==='endurance';
@@ -1572,7 +1620,7 @@ const weeklyView=Hybrid.weeklyView.create($('#plan-view'),$('#weekly-hint'),{
   }
   return [...choices.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru'));
  },
- confirm:confirmWeekly,setCollapsed:setWeeklyHint,el,btn
+ confirm:confirmWeekly,importPlan:importWeekly,downloadPlan:data=>downloadBackup(data,'hybrid-training-plan-'+data.weekStart+'-'),setCollapsed:setWeeklyHint,el,btn
 });
 
 function makeFreshDraft(source){
@@ -1958,14 +2006,18 @@ $('#finish-block').onclick=()=>changeBlockTimer('finishBlock');
 $('#manual-time').onchange=setManualTimer;
 $('#timer-recovery').onsubmit=event=>{event.preventDefault();resolveTimerGap(false)};
 $('#discard-gap').onclick=()=>resolveTimerGap(true);
-setInterval(()=>{refreshTimerCheckpoint();updateTimerDisplay()},1000);
+setInterval(()=>{if(!backgroundClock){refreshTimerCheckpoint();updateTimerDisplay()}},1000);
 document.addEventListener('visibilitychange',()=>{
- if(!document.hidden)syncWeekly();
- refreshTimerCheckpoint(document.hidden);
+ if(document.hidden){
+  if(!suspendBlockClock())refreshTimerCheckpoint(true);
+ }else{
+  syncWeekly();
+  if(!resumeBlockClock())refreshTimerCheckpoint();
+ }
  updateTimerDisplay();
 });
 window.addEventListener('pagehide',event=>{
- refreshTimerCheckpoint(true);
+ if(!suspendBlockClock())refreshTimerCheckpoint(true);
  if(event.persisted&&(workoutTimer?.running||stagedTimerDraft?.runningRuns?.at(-1)?.status==='running')){
   runningPageSuspended=true;
  }
@@ -1978,7 +2030,7 @@ window.addEventListener('pageshow',()=>{
     commitTimer({workout:timerSession.recoveredDraft(activeDraft()),runtime:null}).catch(storageError);
    }
   }
- }else refreshTimerCheckpoint();
+ }else if(!resumeBlockClock())refreshTimerCheckpoint();
  updateTimerDisplay();
 });
 

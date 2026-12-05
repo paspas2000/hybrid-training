@@ -94,3 +94,24 @@ assert.throws(()=>testBackup('fullBackup.validate({...typedPlanBackup,storageVer
 assert.throws(()=>testBackup('fullBackup.validate({...typedPlanBackup,storageVersion:99})'),/протокол хранилища/);
 assert.throws(()=>testBackup('(({storageVersion,...rest})=>fullBackup.validate(rest))(typedPlanBackup)'),/протокол хранилища v6/);
 console.log('PASS: typed plans survive backup round-trip and require protocol 6.');
+
+context.planExample = fs.readFileSync('examples/weekly-plan.v1.json','utf8');
+vm.runInContext(
+  "const exchanged = weeklyStorage.parsePlanFile(planExample);" +
+  "const exchangeState = weeklyStorage.importPlan({},exchanged,null,[],'2026-12-04',uid,at);" +
+  "const exchangeRevision = exchangeState.plans[0].revisions[0];", context);
+const exchange = expression => vm.runInContext(expression, context);
+assert.deepEqual(Array.from(exchange('exchanged.goals.map(goal=>goal.block)')),
+  ['skill','lower','upper','capacity','anaerobic','endurance']);
+assert.equal(exchange('JSON.stringify(weeklyStorage.exportPlan(exchanged.weekStart,exchangeRevision))'),
+  exchange('JSON.stringify(exchanged)'));
+assert.equal(exchange('weeklyStorage.importPlan(exchangeState,{...exchanged,goals:exchanged.goals.slice().reverse()},exchangeRevision.id,[],\'2026-12-04\',uid,at)'),null);
+assert.throws(()=>exchange('weeklyStorage.importPlan(exchangeState,exchanged,null,[],\'2026-12-04\',uid,at)'),/План изменился/);
+assert.throws(()=>exchange('weeklyStorage.previewPlan({},exchanged,\'2026-11-25\')'),/текущей или следующей/);
+assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,schemaVersion:9}))'),/Версия JSON/);
+assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,goals:[{...exchanged.goals[0],exerciseId:\'missing\'}]}))'),/актуального каталога/);
+assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,goals:[{...exchanged.goals[0],intensity:{weightKg:-1,basis:\'total\'}}]}))'),/число/);
+assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,goals:[exchanged.goals[0],exchanged.goals[0]]}))'),/повторяющийся/);
+assert.equal(exchange('weeklyStorage.importPlan(exchangeState,{...exchanged,plannedSessions:4},exchangeRevision.id,[],\'2026-12-04\',uid,at).plans[0].revisions[0].id'),
+  exchange('exchangeRevision.id'));
+console.log('PASS: versioned weekly plan exchange, exact catalog, round trip and revision idempotence.');

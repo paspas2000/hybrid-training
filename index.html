@@ -324,6 +324,13 @@
           <button id="weekly-next" type="button" class="secondary" aria-pressed="false">Следующая</button>
         </div>
       </header>
+      <details class="panel weekly-history">
+        <summary>Обмен планом в JSON</summary>
+        <label>Импорт недельного плана<input id="weekly-import" type="file" accept=".json,application/json" disabled></label>
+        <button id="weekly-export" type="button" class="secondary" disabled>Скачать выбранную редакцию</button>
+        <p id="weekly-exchange-message" role="status"></p>
+        <div id="weekly-import-preview" hidden></div>
+      </details>
       <div id="weekly-report"></div>
       <form id="weekly-form" class="panel weekly-editor" hidden>
         <h2>План на неделю</h2>

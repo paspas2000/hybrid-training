@@ -63,6 +63,53 @@ async function main() {
     await ready(page);
     return page;
   }
+  async function backgroundSuspension() {
+    const ctx = await context();
+    try {
+      const page = await pageAt(ctx);
+      await openBlock(page,'lower');
+      await page.locator('#timer-toggle').click();
+      await state(page,'running');
+      const sleep = async (ms, pageEvents = false) => page.evaluate(([ms,pageEvents])=>{
+        Object.defineProperty(document,'hidden',{value:true,configurable:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+        if(pageEvents)window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        timerClock.wall += ms;
+        Object.defineProperty(document,'hidden',{value:false,configurable:true});
+        if(pageEvents)window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+        document.dispatchEvent(new Event('visibilitychange'));
+      },[ms,pageEvents]);
+      await advance(page,2000);
+      await sleep(60000,true);
+      await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.sectionTiming?.lower?.elapsedSec===62);
+      assert.equal(await page.locator('#timer-value').textContent(),'1:02');
+      assert.equal(await page.locator('#timer-recovery').isHidden(),true);
+      await sleep(3000);
+      await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.sectionTiming?.lower?.elapsedSec===65);
+      await page.locator('#timer-toggle').click();
+      await waitForAsync(page,async()=> !(await Hybrid.db.read()).draft.lifecycle.activeBlock);
+      await sleep(30000);
+      assert.equal((await read(page)).draft.sectionTiming.lower.elapsedSec,65);
+      await openBlock(page,'anaerobic');
+      assert(await page.evaluate(()=>Hybrid.intervals.command(Hybrid.intervals.read().token,'start',{
+        mode:'sequential',exercises:[{exerciseId:'burpee',workMs:10000,restMs:5000,rounds:2}]
+      })));
+      await advance(page,5000);
+      await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.intervalRuns?.[0]?.phaseId==='1');
+      await sleep(4000);
+      await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.intervalRuns?.[0]?.openElapsedMs===4000);
+      await sleep(20000,true);
+      await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.intervalRuns?.[0]?.phaseId==='2');
+      const saved=(await read(page)).draft.intervalRuns[0];
+      assert.deepEqual(saved.results.map(row=>[row.phaseId,row.status,row.durationMs]),[['0','completed',5000],['1','interrupted',4000]]);
+      assert.equal(saved.openElapsedMs,0);
+      await page.reload();
+      await ready(page);
+      await page.locator('#timer-recovery').waitFor();
+      assert.deepEqual((await read(page)).draft.intervalRuns[0],saved);
+      console.log('PASS: live suspension with frozen monotonic clock, pause, interval evidence, and cold recovery.');
+    } finally { await ctx.close(); }
+  }
   async function workoutTransformations() {
     const ctx = await context();
     try {
@@ -169,6 +216,7 @@ async function main() {
     }
   }
   try {
+    await backgroundSuspension();
     await workoutTransformations();
     if (process.argv.includes('--workout-transformations')) return;
     const ctx = await context();

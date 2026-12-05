@@ -62,6 +62,13 @@
     };
   }
 
+  // Safari can stop its monotonic clock while a live page is suspended.
+  function suspensionGap(from, to) {
+    const wall = to.wall - from.wall, mono = to.mono - from.mono;
+    if (wall < 0 || mono < 0 || wall > maxRecoveryMs) return 0;
+    return Math.max(0, wall - mono);
+  }
+
   function project(runtime, sample) {
     if (!runtime) return null;
     const { view, error } = engine.project(runtime.engineState, sample.mono);
@@ -468,5 +475,5 @@
   }
 
   Hybrid.timerSession = { controlled, recoveredDraft, transition, project, checkpoint, resolve, setBlock, blockTotal,
-    intervalCommand, intervalView, releaseInterval, runningCommand, runningView, releaseRunning };
+    intervalCommand, intervalView, releaseInterval, suspensionGap, runningCommand, runningView, releaseRunning };
 })();

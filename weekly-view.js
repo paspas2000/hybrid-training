@@ -2,7 +2,7 @@
 
 (() => {
   const { approved, metrics, shiftDay, summarize, weekStart } = Hybrid.weeklyPlan;
-  const { activeReferences } = Hybrid.weeklyStorage;
+  const { activeReferences, maxPlanBytes, parsePlanFile, exportPlan, previewPlan } = Hybrid.weeklyStorage;
   const decimal = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
   const calendar = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const editionDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
@@ -14,13 +14,16 @@
     return date(start) + (firstYear !== lastYear ? ' ' + firstYear : '') + ' — ' + date(end) + ' ' + lastYear;
   };
 
-  function create(root, hint, { read, exercises, confirm, setCollapsed, el, btn }) {
+  function create(root, hint, { read, exercises, confirm, importPlan, downloadPlan, setCollapsed, el, btn }) {
     const $ = selector => root.querySelector(selector);
     const currentBtn = $('#weekly-current'), nextBtn = $('#weekly-next');
     const historySelect = $('#weekly-history'), revisionsSelect = $('#weekly-revisions');
     const form = $('#weekly-form'), sessions = $('#weekly-sessions'), goalList = $('#weekly-goals-input');
     const add = $('#weekly-add'), copy = $('#weekly-copy'), confirmBtn = $('#weekly-confirm');
     const message = $('#weekly-message'), report = $('#weekly-report');
+    const importInput = $('#weekly-import'), exportButton = $('#weekly-export');
+    const exchangeMessage = $('#weekly-exchange-message'), preview = $('#weekly-import-preview');
+    let fileRead = 0;
     const hintButton = hint.querySelector('button'), hintBody = hint.querySelector('#weekly-hint-body');
     let selected, currentWeek, revisionId, editorWeek, saving = false, hintSaving = false, lastBlock;
     let lookup = new Map(), editorRevision, loadExercises;
@@ -271,6 +274,12 @@
           new Option('Редакция ' + (index + 1) + ' · ' + editionDate.format(new Date(item.createdAt)), item.id)).reverse());
         revisionsSelect.value = revision.id;
       }
+      importInput.disabled = saving || !state.available;
+      exportButton.disabled = !revision || saving;
+      exportButton.onclick = () => {
+        exchangeMessage.textContent = '';
+        try { downloadPlan(exportPlan(selected,revision)); } catch(error) { exchangeMessage.textContent=error.message; }
+      };
       renderReport(state, plan, revision);
       form.hidden = !canEdit;
       if (!canEdit) return;
@@ -324,6 +333,50 @@
       revisionId = revisionsSelect.value;
       render();
       revisionsSelect.focus();
+    };
+    importInput.onchange = async () => {
+      const ticket = ++fileRead, file = importInput.files[0];
+      importInput.value = '';
+      preview.hidden = true;
+      preview.replaceChildren();
+      exchangeMessage.textContent = '';
+      if (!file || saving || !read().available) return;
+      try {
+        if (file.size > maxPlanBytes) throw Error('Размер файла плана превышает 256 КБ.');
+        const content = await file.text();
+        if (ticket !== fileRead) return;
+        const plan = parsePlanFile(content);
+        const previous = previewPlan(read(), plan, Hybrid.model.today());
+        preview.append(el('h3',title(plan.weekStart)),el('p','Тренировок: '+plan.plannedSessions),
+          el('p',previous?'Будет добавлена редакция, если цели отличаются.':'Будет создан план на эту неделю.'));
+        const goals=el('ul');
+        for (const goal of plan.goals) {
+          const name=Hybrid.exerciseProfiles[goal.exerciseId]?.name ?? goal.exerciseId;
+          goals.append(el('li',[blockName(goal.block),name,metrics[goal.metric]+' '+number(goal.target,goal.metric),
+            goal.mode && modeName(goal.mode),intensityText(goal)].filter(Boolean).join(' · ')));
+        }
+        preview.append(goals);
+        const apply = btn('Импортировать план', async () => {
+          if (saving || ticket !== fileRead || !read().available) return;
+          saving = apply.disabled = importInput.disabled = true;
+          try {
+            const result = await importPlan(plan, previous?.id ?? null);
+            if (result.error) { exchangeMessage.textContent=result.error; return; }
+            if (result.saved || result.unchanged) {
+              preview.hidden = true;
+              preview.replaceChildren();
+              weekNavigation(plan.weekStart);
+              exchangeMessage.textContent=result.unchanged?'Такой план уже утверждён.':'План импортирован.';
+            } else {
+              exchangeMessage.textContent='Не удалось сохранить план. Открой приложение заново и повтори импорт.';
+            }
+          } catch(error) { exchangeMessage.textContent=error.message; }
+          finally { saving = apply.disabled = false; render(); }
+        }, 'primary');
+        apply.id = 'weekly-import-confirm';
+        preview.append(apply, btn('Отмена', () => { preview.hidden=true; preview.replaceChildren(); }, 'secondary'));
+        preview.hidden = false;
+      } catch(error) { if (ticket === fileRead) exchangeMessage.textContent=error.message; }
     };
     add.onclick = () => addGoal().focus();
     form.onsubmit = async event => {

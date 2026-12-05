@@ -46,8 +46,81 @@ async function main() {
     }
   };
 
+  async function exchangePlans() {
+    const exchange = await browser.newContext({ viewport:{width:390,height:844}, acceptDownloads:true });
+    exchange.setDefaultTimeout(7500);
+    try {
+      const view = await exchange.newPage();
+      observe(view);
+      await view.goto(url);
+      await ready(view);
+      const file = JSON.parse(await fs.readFile(path.join(root,'examples/weekly-plan.v1.json'),'utf8'));
+      file.weekStart = await view.evaluate(()=>Hybrid.weeklyPlan.shiftDay(Hybrid.weeklyPlan.weekStart(),7));
+      await nav(view,'plan');
+      await view.getByText('Обмен планом в JSON',{exact:true}).click();
+      const input = view.locator('#weekly-import'), apply = view.locator('#weekly-import-confirm');
+      const status = view.locator('#weekly-exchange-message');
+      const upload = value => input.setInputFiles({name:'plan.json',mimeType:'application/json',
+        buffer:Buffer.from(JSON.stringify(value))});
+      const initial = await snapshot(view);
+      for(const [invalid,message] of [
+        [{...file,schemaVersion:9},/Версия JSON/],
+        [{...file,goals:[{...file.goals[0],exerciseId:'guess'}]},/актуального каталога/],
+        [{...file,goals:[{...file.goals[0],intensity:{weightKg:-1,basis:'total'}}]},/число/]
+      ]) {
+        await upload(invalid);
+        await status.getByText(message).waitFor();
+        assert.equal(await apply.count(),0);
+        assert.deepEqual(await snapshot(view),initial);
+      }
+      await upload(file);
+      await apply.waitFor();
+      assert.equal(await view.locator('#weekly-import-preview li').count(),6);
+      assert.deepEqual(await snapshot(view),initial);
+      await apply.click();
+      await status.getByText('План импортирован.',{exact:true}).waitFor();
+      const first=await snapshot(view);
+      assert.deepEqual(first.plans[0].revisions[0].goals,file.goals);
+      assert.equal(first.plans[0].weekStart,file.weekStart);
+      const [download]=await Promise.all([view.waitForEvent('download'),view.locator('#weekly-export').click()]);
+      const exported=JSON.parse(await fs.readFile(await download.path(),'utf8'));
+      assert.deepEqual(exported,file);
+      await upload(exported);
+      await apply.click();
+      await status.getByText('Такой план уже утверждён.',{exact:true}).waitFor();
+      assert.deepEqual(await snapshot(view),first);
+      await upload({...file,plannedSessions:4});
+      await apply.click();
+      await status.getByText('План импортирован.',{exact:true}).waitFor();
+      const modified=await snapshot(view);
+      assert.equal(modified.plans[0].revisions.length,2);
+      assert.deepEqual(modified.plans[0].revisions[0],first.plans[0].revisions[0]);
+      assert.equal(modified.plans[0].revisions[1].plannedSessions,4);
+      const current = await view.evaluate(()=>Hybrid.weeklyPlan.weekStart());
+      await view.evaluate(()=>{
+        const put=IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put=function(value,key){
+          // Fail after the current week's plan write has been queued.
+          if(key==='references'){
+            IDBObjectStore.prototype.put=put;
+            throw new DOMException('Synthetic plan quota failure','QuotaExceededError');
+          }
+          return put.call(this,value,key);
+        };
+      });
+      await upload({...file,weekStart:current});
+      await apply.click();
+      await view.locator('#storage-error').getByText(/Synthetic plan quota failure/).waitFor();
+      const after=await snapshot(view);
+      for(const key of ['plans','history','catalog','preferences','references','revision'])
+        assert.deepEqual(after[key],modified[key]);
+      console.log('PASS: weekly plan JSON preview, A–F, version/catalog/intensity, round trip, revisions and atomic failure.');
+    } finally { await exchange.close(); }
+  }
+
   observe(page);
   try {
+    await exchangePlans();
     await page.goto(url);
     await ready(page);
     const start = await page.evaluate(async () => {

@@ -327,5 +327,5 @@
     if (value.collapsedHint !== undefined && typeof value.collapsedHint !== 'boolean') fail('настройка подсказки');
   }
 
-  Hybrid.storageModel = { goalMetrics, validateGoal, fields, id, time, list, workout, plans, references, preferences };
+  Hybrid.storageModel = { goalMetrics, validateGoal, fields, id, time, week, integer, list, workout, plans, references, preferences };
 })();

@@ -66,6 +66,61 @@
     return settings({ plans, ...activate({ ...state, plans }, history, current) });
   }
 
+  const maxPlanBytes = 256 * 1024;
+  const goalKey = goal => JSON.stringify([goal.exerciseId, goal.block, goal.mode]);
+  const exchangeKeys = ['app', 'kind', 'schemaVersion', 'weekStart', 'plannedSessions', 'goals'];
+
+  function validatePlanFile(plan) {
+    const {fields, week, integer, list, validateGoal} = Hybrid.storageModel;
+    fields(plan, exchangeKeys);
+    if (plan.app !== 'hybrid-training' || plan.kind !== 'weekly-plan') throw Error('Выбери JSON недельного плана «Гибрид».');
+    if (plan.schemaVersion !== 1) throw Error('Версия JSON недельного плана не поддерживается.');
+    week(plan.weekStart);
+    integer(plan.plannedSessions);
+    list(plan.goals, 1000, (goal) => {
+      validateGoal(goal);
+      if (!goal.block) throw Error('Для каждой цели укажи блок A–F.');
+      const group = Hybrid.catalogGroupsForExercise(goal.exerciseId).find(item => item.sectionId === goal.block);
+      if (!group) throw Error('Упражнение «' + goal.exerciseId + '» отсутствует в указанном блоке актуального каталога.');
+    }, goalKey);
+    return plan;
+  }
+
+  function parsePlanFile(text) {
+    if (new TextEncoder().encode(text).length > maxPlanBytes) throw Error('Размер файла плана превышает 256 КБ.');
+    let plan;
+    try { plan = JSON.parse(text); } catch { throw Error('Не удалось прочитать JSON плана.'); }
+    try { return validatePlanFile(plan); }
+    catch (error) {
+      throw Error(error.message.replace('Некорректные данные v3:', 'Некорректный JSON недельного плана:'));
+    }
+  }
+
+  function exportPlan(start, revision) {
+    return validatePlanFile({app:'hybrid-training',kind:'weekly-plan',schemaVersion:1,weekStart:start,
+      plannedSessions:revision.plannedSessions,goals:revision.goals});
+  }
+
+  function previewPlan(state, file, today) {
+    const plan = validatePlanFile(file);
+    const current = weekStart(today);
+    if (plan.weekStart !== current && plan.weekStart !== shiftDay(current,7)) {
+      throw Error('Импорт доступен для текущей или следующей недели.');
+    }
+    return approved(state.plans?.find(item => item.weekStart === plan.weekStart));
+  }
+
+  function importPlan(state, file, expectedRevision, history, today, uid, at) {
+    const previous = previewPlan(state,file,today);
+    if ((previous?.id ?? null) !== expectedRevision) throw Error('План изменился. Открой файл для повторного предпросмотра.');
+    // Goal order and JSON key order do not make an identical plan a new revision.
+    const contents = goals => goals.map(goal => [goalKey(goal), goal.metric, goal.target,
+      Object.entries(goal.intensity ?? {}).sort()]).sort((a,b) => a[0].localeCompare(b[0]));
+    if (previous?.plannedSessions === file.plannedSessions &&
+        JSON.stringify(contents(previous.goals)) === JSON.stringify(contents(file.goals))) return null;
+    return confirm(state,file.weekStart,file.plannedSessions,file.goals,history,today,uid,at);
+  }
+
   function recoverable(state, archive, current) {
     const next = shiftDay(current, 7);
     return (archive.plans ?? []).flatMap(plan => {
@@ -76,5 +131,5 @@
     });
   }
 
-  Hybrid.weeklyStorage = { keys, settings, activeReferences, due, activate, confirm, recoverable };
+  Hybrid.weeklyStorage = { keys, settings, activeReferences, due, activate, confirm, recoverable, maxPlanBytes, parsePlanFile, exportPlan, previewPlan, importPlan };
 })();
