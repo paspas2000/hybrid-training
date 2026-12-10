@@ -112,6 +112,16 @@ assert.equal(history.lifecycle.elapsedMs, 10700);
 assert.equal(history.sectionTiming.anaerobic.elapsedSec, 9.2);
 assert.deepEqual(history.intervalRuns[0].results.at(-1), { phaseId: '4', status: 'interrupted', durationMs: 200 });
 assert.deepEqual(historyFacts.historyFacts(history).blocks.map(block => block.id), ['skill', 'upper', 'anaerobic']);
+const corrected = structuredClone(history);
+corrected.intervalRuns[0].results.at(-1).correction = {durationMs:2000,status:'completed'};
+const correctedBackup = fullBackup.build({revision:2,history:[corrected],conflicts:[]}, at(sample(1500)));
+assert.equal(correctedBackup.storageVersion,8);
+assert.deepEqual(fullBackup.parse(fullBackup.serialize(correctedBackup)).history,[corrected]);
+assert.equal(corrected.lifecycle.elapsedMs,history.lifecycle.elapsedMs);
+assert.throws(() => fullBackup.validate({...correctedBackup,storageVersion:7}),/v8/);
+const invalidCorrection = structuredClone(corrected);
+invalidCorrection.intervalRuns[0].results[0].correction = {durationMs:4000};
+assert.throws(() => model.validate(invalidCorrection,true),/поправка интервала/);
 const overAggregate = { ...history, intervalRuns: [...history.intervalRuns, { ...history.intervalRuns[0], id: 'another-run' }] };
 assert.throws(() => model.validate(overAggregate, true), /сумма времени фаз/);
 

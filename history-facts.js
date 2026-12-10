@@ -137,20 +137,18 @@
     return ['interval', runId, phaseId, id].join(':');
   }
 
-  const journalKey = (exercise, record) => JSON.stringify([exercise.id, record.id]);
+  const intervalLink = record => record.id?.match(/^interval:[^:]+:[^:]+:/)?.[0];
+  const intervalKey = (link, exerciseId) => JSON.stringify([link, exerciseId]);
 
   function intervalMeasurements(workout) {
     const measurements = new Map();
     for (const section of workout.sections || []) {
-      if (section.id !== 'anaerobic') continue;
       for (const exercise of section.exercises) for (const record of exercise.records) {
-        const link = record.id?.match(/^interval:[^:]+:[^:]+:/)?.[0];
-        if (!link || record.pending) continue;
-        const key = JSON.stringify([link, exercise.exerciseId]);
-        if (!measurements.has(key)) measurements.set(key,{ weights:new Set(), reps:new Map() });
-        const entry=measurements.get(key), weight=amount(record.addedWeightKg) ?? amount(record.weightKg), reps=amount(record.reps);
-        if (weight !== null) entry.weights.add(weight);
-        if (reps !== null) entry.reps.set(journalKey(exercise, record),reps);
+        const link = intervalLink(record);
+        if (!link || record.pending || historyBlockId(workout, section.id, exercise) !== 'anaerobic') continue;
+        const key = intervalKey(link, exercise.exerciseId);
+        if (!measurements.has(key)) measurements.set(key, []);
+        measurements.get(key).push({ exercise, record });
       }
     }
     return measurements;
@@ -186,11 +184,45 @@
         if (!info.merged || candidate <= info.rest.durationMs) info.base = candidate;
       }
       ambiguous ||= info.merged && info.base === null;
-      parts.push(['work', phase.exerciseId, phase.durationMs, phase.weightKg ?? null,
+      parts.push(['work', phase.exerciseId, phase.durationMs,
         info.merged && info.base === null ? ['merged', info.rest.durationMs] : info.base,
         phase.exerciseIndex ?? null, phase.round ?? null, phase.circle ?? null]);
     }
     return { works, rests, parts, ambiguous };
+  }
+
+  const intervalToleranceMs = 1000;
+  const nearDeadline = (phase, result) => result?.durationMs > 0 &&
+    result.durationMs <= phase.durationMs && phase.durationMs - result.durationMs <= intervalToleranceMs;
+
+  function intervalVolume(run, joined, phase, result, index, results) {
+    if (!nearDeadline(phase, result)) return result.durationMs;
+    if (result.status === 'completed') return phase.durationMs;
+    if (!joined || phase.restMs !== undefined || result.status !== 'interrupted') return result.durationMs;
+
+    // The old engine advanced on a late tick and saved the preceding sample as interrupted.
+    const next = run.phases[index + 1];
+    if (next && (results.get(next.id)?.durationMs > 0 ||
+        next.kind === 'transition' && next.durationMs === 0 && results.get(next.id)?.status === 'completed')) {
+      return phase.durationMs;
+    }
+    if (!next && run.status === 'finished' && run.phases.every(item => results.has(item.id))) {
+      const rest = run.phases[index - 1], previous = run.phases[index - 2];
+      // Final phases have no successor. Require the same old timer signature in the preceding round.
+      if (rest?.kind === 'rest' && previous?.kind === 'work' && previous.exerciseId === phase.exerciseId &&
+          previous.exerciseIndex === phase.exerciseIndex &&
+          previous.restMs === undefined && previous.durationMs === phase.durationMs &&
+          [rest, previous].every(item => {
+            const evidence = results.get(item.id);
+            return evidence.status === 'interrupted' && nearDeadline(item, evidence);
+          })) return phase.durationMs;
+    }
+    return result.durationMs;
+  }
+
+  function unanimous(values, fallback = null) {
+    const known = new Set(values.filter(value => value !== null));
+    return known.size === 1 ? known.values().next().value : known.size ? null : fallback;
   }
 
   function* trainingFacts(workout) {
@@ -202,8 +234,10 @@
       const { works, rests, parts, ambiguous } = intervalProtocol(run, joined);
       const protocol = JSON.stringify(joined ? ['interval', parts] : ['interval-legacy',
         run.phases.filter(phase => phase.kind !== 'transition').map(phase =>
-          [phase.kind, phase.exerciseId ?? null, phase.durationMs, phase.weightKg ?? null, phase.round ?? null, phase.circle ?? null])]);
+          [phase.kind, phase.exerciseId ?? null, phase.durationMs, phase.round ?? null, phase.circle ?? null])]);
       const byId = new Map(run.phases.map(phase => [phase.id, phase]));
+      const phaseIndexes = new Map(run.phases.map((phase, index) => [phase.id, index]));
+      const byResult = new Map(run.results.map(result => [result.phaseId, result]));
       let owner;
       const owners = new Map(run.phases.map(phase => {
         if (phase.kind === 'work') owner = phase.exerciseId;
@@ -221,15 +255,23 @@
         const scheduledRestMs = info?.base ?? null;
         const mergedRest = Boolean(phase.kind === 'rest' && info?.merged && scheduledRestMs !== phase.durationMs);
         const link = run.id && work ? intervalMeasurementId(run.id, work.id, '') : null;
-        const weights = link && measurements.get(JSON.stringify([link, work.exerciseId]))?.weights;
-        const loadKg = weights?.size ? (weights.size === 1 ? weights.values().next().value : null) : amount(work?.weightKg);
+        const linkedRecords = (link && measurements.get(intervalKey(link, work.exerciseId))) || [];
+        const loadKg = unanimous(linkedRecords.map(({record}) => amount(record.addedWeightKg) ?? amount(record.weightKg)), amount(work?.weightKg));
+        const reps = amount(result.reps) ?? unanimous(linkedRecords.map(({record}) => amount(record.reps)));
         const standard = owners.get(phase.id) === 'burpee'
           ? run.id?.startsWith(burpeeStandardPrefix) ? 'burpee-v1' : null : 'interval';
+        const status = result.correction?.status ?? result.status;
+        const automaticActiveMs = phase.kind === 'work'
+          ? intervalVolume(run, joined, phase, result, phaseIndexes.get(phase.id), byResult) : null;
+        const calculation = result.correction ? 'manual' :
+          automaticActiveMs !== null && automaticActiveMs !== result.durationMs ? 'normalized' : 'measured';
         const fact = { ...base, source: 'interval', sourceId: JSON.stringify([run.id ?? runIndex, phase.id]),
-          block: 'anaerobic', exerciseId: owners.get(phase.id), protocol, protocolParts: parts, ambiguous, mergedRest, run, phase, result, scheduledRestMs, loadKg, standard,
+          block: 'anaerobic', exerciseId: owners.get(phase.id), protocol, protocolParts: parts, ambiguous, mergedRest, run, phase, result, scheduledRestMs, loadKg, standard, linkedRecords,
+          status, automaticActiveMs, calculation,
           variant: null, profile: null, units: { activeMs: 'ms', weight: 'kg', reps: 'count' },
-          values: phase.kind === 'work' ? { activeMs: result.durationMs, rounds: Number(result.status === 'completed'),
-            ...(amount(result.reps) !== null ? { reps: amount(result.reps) } : {}) } : {} };
+          values: phase.kind === 'work' ? { activeMs: result.durationMs, rounds: Number(status === 'completed'),
+            calculatedActiveMs: result.correction ? result.correction.durationMs ?? result.durationMs : automaticActiveMs,
+            ...(reps !== null ? { reps } : {}) } : {} };
         if (link && phase.kind === 'work') phases.set(link, fact);
         yield fact;
       }
@@ -253,7 +295,7 @@
         (section.id === 'strength' ? Hybrid.blockForExercise(exercise.exerciseId) : null);
       for (const [index, record] of exercise.records.entries()) {
         if (!hasResult(record) && !(model.isActual(record) && model.keys.some(key => amount(record[key]) !== null))) continue;
-        const prefix = record.id?.match(/^interval:[^:]+:[^:]+:/)?.[0];
+        const prefix = intervalLink(record);
         const interval = prefix && phases.get(prefix);
         const linked = interval?.exerciseId === exercise.exerciseId && interval.block === block ? interval : null;
         const measured = recordFacts(exercise, record);
@@ -261,12 +303,7 @@
         if (linked) {
           delete values.activeMs;
           delete values.rounds;
-          const measuredReps = measurements.get(JSON.stringify([prefix,exercise.exerciseId]))?.reps;
-          if (linked.values.reps != null || measuredReps?.size && measuredReps.keys().next().value !== journalKey(exercise, record)) delete values.reps;
-          else if (measuredReps?.size) {
-            const distinct = new Set(measuredReps.values());
-            values.reps = distinct.size === 1 ? distinct.values().next().value : null;
-          }
+          delete values.reps;
         }
         const activeMs = values.activeMs, distanceM = values.distanceM;
         yield { ...base, source: 'journal', sourceId: record.id ?? JSON.stringify([section.id, exerciseIndex, index]),
@@ -279,5 +316,5 @@
     }
   }
 
-  Hybrid.historyFacts = { onlyUnconfirmedTiming, groupMembers, historyBlockId, historyFacts, lastMeasuredRecord, amount, recordFacts, trainingFacts, intervalMeasurementId, intervalRunId };
+  Hybrid.historyFacts = { onlyUnconfirmedTiming, groupMembers, historyBlockId, historyFacts, lastMeasuredRecord, amount, recordFacts, trainingFacts, intervalMeasurementId, intervalRunId, intervalToleranceMs };
 })();

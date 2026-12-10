@@ -144,8 +144,10 @@ async function main() {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await writing();
-    await advance(6500);
-    await page.evaluate(() => { intervalTestHidden = false; });
+    await page.evaluate(() => {
+      intervalTestHidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     await release();
     await waitPhase('Восстановление');
     assert.equal(await text('time'), '00:01', 'a delayed in-phase checkpoint preserves the remaining recovery');
@@ -227,7 +229,7 @@ async function main() {
     await waitPhase('Требуется восстановление');
     assert.deepEqual(await tones(), []);
     assert.equal(await text('work-total'), '8 с');
-    assert.equal(await text('rest-total'), '2,5 с');
+    assert.equal(await text('rest-total'), '3 с');
     await page.locator('#discard-gap').click();
     await waitPhase('Пауза · Восстановление');
     await target('toggle').click();
@@ -249,7 +251,7 @@ async function main() {
     await target('finish').click();
     await waitPhase('Серия завершена');
     assert.equal(await text('work-total'), '8 с');
-    assert.equal(await text('rest-total'), '2,5 с');
+    assert.equal(await text('rest-total'), '3 с');
     assert.equal(await text('transition-total'), '6 с');
     assert.deepEqual((await tones()).slice(-3), [523, 659, 784]);
     await shot('05-finished');
@@ -316,7 +318,56 @@ async function main() {
     assert.deepEqual(await tones(), finishedTones, 'the natural completion cue is emitted once');
     await page.locator('#finish').click();
     await page.locator('#history-view').waitFor();
-    assert.equal((await db()).history[0].intervalRuns.length, 2);
+    const savedHistory = (await db()).history[0];
+    assert.equal(savedHistory.intervalRuns.length, 2);
+    const openEdit = async () => {
+      const card=page.locator('.history-card');
+      if(await card.getAttribute('open')===null)await card.locator('summary').first().click();
+      await page.locator('#history-view').getByRole('button',{name:'Редактировать',exact:true}).click();
+      await page.locator('#interval-edit').waitFor();
+      assert.equal(await page.locator('#interval-edit summary').filter({hasText:'Бёрпи'}).count(),2);
+      const swings = page.locator('#interval-edit details').filter({hasText:'Вращательный мах'});
+      assert.equal(await swings.count(),2);
+      await swings.nth(1).locator('summary').click();
+      const interval = swings.nth(1).locator('fieldset').first();
+      return key => interval.locator('[data-interval-edit='+key+']');
+    };
+    let edit = await openEdit();
+    await edit('weight').fill('18.5');
+    await edit('reps').fill('8');
+    await edit('durationMs').fill('3');
+    await edit('durationMs').blur();
+    await edit('status').selectOption('interrupted');
+    await page.locator('#interval-edit').getByText('Ручная поправка · 3 с · Прерван').waitFor();
+    await shot('11-edit-interval');
+    await page.setViewportSize({width:390,height:844});
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await shot('12-edit-interval-mobile');
+    await page.locator('#finish').click();
+    await page.locator('#history-view').waitFor();
+    const corrected = (await db()).history[0];
+    const correction = corrected.intervalRuns[1].results[1];
+    const { correction: override, ...measured } = correction;
+    assert.deepEqual(measured,savedHistory.intervalRuns[1].results[1]);
+    assert.deepEqual(override,{durationMs:3000,status:'interrupted'});
+    const records = workout => workout.sections.find(section=>section.id==='anaerobic').exercises
+      .flatMap(exercise=>exercise.records).filter(record=>record.id.startsWith('interval:'+corrected.intervalRuns[1].id+':1:'));
+    assert.equal(records(corrected).length,1);
+    assert.equal(records(corrected)[0].reps,8);
+    assert.equal(corrected.intervalRuns[1].phases[1].weightKg,18.5);
+    assert.equal(await page.evaluate(()=>Hybrid.db.version()),8);
+    const backup=await page.evaluate(async()=>{
+      const snapshot=await Hybrid.db.snapshot();
+      return Hybrid.fullBackup.parse(Hybrid.fullBackup.serialize(Hybrid.fullBackup.build(snapshot,'2026-12-10T09:00:00Z')));
+    });
+    assert.deepEqual(backup.history[0].intervalRuns[1].results[1],correction);
+    edit = await openEdit();
+    assert.equal(await edit('weight').inputValue(),'18.5');
+    await edit('reps').fill('9');
+    await page.locator('#finish').click();
+    await page.locator('#history-view').waitFor();
+    const repeated=(await db()).history[0];
+    assert.deepEqual(records(repeated).map(record=>[record.id,record.reps]),[[records(corrected)[0].id,9]]);
     await page.locator('[data-view=today]').click();
     await page.locator('.block-tile[data-section=anaerobic]').click();
     assert(await page.evaluate(() => Hybrid.intervals.command(Hybrid.intervals.read().token, 'start', {

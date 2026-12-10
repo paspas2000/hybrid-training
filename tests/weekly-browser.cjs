@@ -93,6 +93,11 @@ async function main() {
       await nav(view,'plan');
       await view.locator('#weekly-add').click();
       assert.equal(await view.locator('#weekly-goals-input option[value=press]').count(),0);
+      const newGoal=view.locator('#weekly-goals-input > :last-child');
+      await newGoal.locator('select').first().selectOption('burpee');
+      assert.equal(await newGoal.locator('[data-goal-field=work]').count(),1);
+      assert.equal(await newGoal.locator('[data-goal-field=rest]').count(),1);
+      assert.equal(await newGoal.locator('[data-goal-field=weight]').count(),0);
       await view.getByRole('button',{name:'Удалить цель',exact:true}).click();
       await nav(view,'data');
       await openDetails(view,'#plan-exchange');

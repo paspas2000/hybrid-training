@@ -3,9 +3,10 @@
   const { fields, id, time, list } = Hybrid.storageModel;
   const settingsKeys = ['draft', 'backup', 'editing', 'catalog', 'templates', 'legacySnapshot', 'plans', 'references', 'preferences'];
   const maxBytes = 50 * 1024 * 1024;
-  const protocols = [4, 5, 6, 7];
+  const protocols = [4, 5, 6, 7, 8];
   const hasItems = (items, predicate) => Array.isArray(items) && items.some(predicate);
   const workoutProtocol = workout => {
+    if (hasItems(workout?.intervalRuns, run => hasItems(run?.results, result => result?.correction !== undefined))) return 8;
     if (workout?.intervalVersion === 1 && hasItems(workout.intervalRuns, run => hasItems(run?.phases, phase =>
       phase?.restMs !== undefined || phase?.weightKg !== undefined || phase?.kind === 'transition' && phase.durationMs > 0))) return 7;
     return workout?.runningVersion !== undefined ? 5 : workout?.intervalVersion !== undefined ? 4 : 0;

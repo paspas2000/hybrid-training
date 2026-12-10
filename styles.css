@@ -996,21 +996,24 @@ body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:v
 .pattern-exercises li{display:grid;gap:3px;padding-block:7px;border-top:1px solid var(--glass-line)}
 
 /* E · intervals */
-#interval-workspace{margin:8px 0 12px}
-#interval-setup,.interval-stage,.interval-totals,#interval-measure{padding:16px}
+#interval-workspace,#interval-edit{margin:8px 0 12px}
+#interval-setup,.interval-stage,.interval-totals,#interval-measure,#interval-edit{padding:16px}
+#interval-edit h3{margin:0 0 8px}
+#interval-edit .interval-row{align-items:start;grid-template-columns:repeat(2,minmax(0,1fr));padding-bottom:10px}
+#interval-edit .interval-row > p{grid-column:1/-1;margin:0}
 .interval-heading,.interval-stage-top,.interval-row-actions{
  display:flex;align-items:center;justify-content:space-between;gap:8px
 }
 .interval-heading h3,.interval-stage h3{margin:0;letter-spacing:-.025em}
 .interval-heading h3{font-size:23px}
-#interval-workspace label{display:grid;min-width:0;gap:4px;color:var(--muted);font-size:13px}
+#interval-workspace label,#interval-edit label{display:grid;min-width:0;gap:4px;color:var(--muted);font-size:13px}
 #interval-workspace label[hidden]{display:none}
-#interval-workspace :is(input:not([type=checkbox]),select){
+:is(#interval-workspace,#interval-edit) :is(input:not([type=checkbox]),select){
  width:100%;min-width:0;min-height:44px;padding:8px;color:var(--ink);background:var(--titanium);
  border:1px solid var(--glass-line);border-radius:var(--radius);font:inherit;font-size:16px
 }
-#interval-workspace :is(button,input,select,summary):focus-visible{outline:2px solid var(--e-main);outline-offset:3px}
-#interval-workspace :is(button,summary){min-height:44px}
+:is(#interval-workspace,#interval-edit) :is(button,input,select,summary):focus-visible{outline:2px solid var(--e-main);outline-offset:3px}
+#interval-workspace :is(button,summary),#interval-edit summary{min-height:44px}
 #interval-workspace .interval-sound{display:flex;align-items:center;min-height:44px;gap:8px;color:var(--ink)}
 .interval-sound input{accent-color:var(--e-main);width:18px;height:18px;margin:0}
 .interval-settings,.interval-row,.interval-actions{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1022,6 +1025,7 @@ body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:v
 }
 .interval-row legend{padding-inline:4px;color:var(--ink);font-size:13px;font-weight:650}
 .interval-row label:has(select),.interval-row-actions{grid-column:1/-1}
+#interval-edit .interval-row label:has(select){grid-column:auto}
 .interval-row-actions{justify-content:flex-end}
 #interval-start,#interval-new,#interval-toggle{background:var(--e-main);color:var(--titanium)}
 #interval-workspace .primary:disabled{background:var(--glass);color:var(--muted)}

@@ -367,13 +367,90 @@ const intervalLoads = [complex('fast-change',15000,1000,16),complex('slow-change
 const swingProgress = metric => progress(intervalLoads,{
   block:'anaerobic',exerciseId:'kb-rotational-swing',metric,period:'week',end:day,allSeries:true
 }).allSeries;
-assert.equal(swingProgress('activeMs').length,4);
-assert(swingProgress('activeMs').some(series=>series.comparable && series.points.length===2));
-assert.equal(swingProgress('activeMs').filter(series=>!series.comparable).length,1);
+assert.equal(swingProgress('activeMs').length,2);
+const matchedSwing = swingProgress('activeMs').find(series=>series.points.length===4);
+assert(matchedSwing.comparable);
+assert.deepEqual(Array.from(matchedSwing.points,point=>point.loadsKg[0]),[16,16,20,null]);
 assert.deepEqual(Array.from(swingProgress('weight').flatMap(series=>series.points.map(point=>point.value))).sort(),[16,16,16,20]);
-assert(swingProgress('restMs').some(series=>series.points.length===2 && series.points.every(point=>point.value===15000)));
+assert(swingProgress('restMs').some(series=>series.points.length===4 && series.points.every(point=>point.value===15000)));
 const swingGoal={block:'anaerobic',exerciseId:'kb-rotational-swing',metric:'activeMs',target:90000,
   intensity:{workMs:30000,restMs:15000,weightKg:16}};
 const swingWeek=h.weeklyPlan.summarize(h.weeklyPlan.weekStart(day),{plannedSessions:5,goals:[swingGoal]},intervalLoads,[]);
-assert.deepEqual(JSON.parse(JSON.stringify(swingWeek.goals[0].intensityVolumes)),{exact:60000,different:60000,unknown:30000});
+assert.deepEqual(JSON.parse(JSON.stringify(swingWeek.goals[0].intensityVolumes)),{exact:120000,different:30000,unknown:0});
 console.log('PASS: independent transition time, base protocols, and measured interval load in W5/W6.');
+
+const swing = 'kb-rotational-swing';
+const legacyPhases = [
+  ['prepare', 5000], ['work', 30000, 'burpee', 0, 1], ['rest', 15000, 'burpee', 0, 1],
+  ['work', 30000, 'burpee', 0, 2], ['rest', 15000, 'burpee', 0, 2],
+  ['work', 30000, 'burpee', 0, 3], ['rest', 25000, 'burpee', 0, 3],
+  ['transition', 0, swing, 1, 1], ['work', 30000, swing, 1, 1], ['rest', 15000, swing, 1, 1],
+  ['work', 30000, swing, 1, 2], ['rest', 15000, swing, 1, 2], ['work', 30000, swing, 1, 3]
+].map(([kind,durationMs,exerciseId,exerciseIndex,round],index)=>({id:String(index),kind,durationMs,
+  ...(exerciseId ? {exerciseId,exerciseIndex,round} : {})}));
+const historical = {...w('2026-12-09',sec('anaerobic')), intervalVersion:1, intervalRuns:[{
+  id:'burpee-v1-historical', status:'finished', phases:legacyPhases,
+  results:[4911,29951,14985,29948,14966,26357,24908,0,29948,14972,29953,14958,29941].map(
+    (durationMs,index)=>({phaseId:String(index),durationMs,status:index===7?'completed':'interrupted'}))
+}]};
+const historicalCopy=structuredClone(historical);
+const legacySwingGoal={block:'anaerobic',exerciseId:swing,metric:'activeMs',target:90000,
+  intensity:{workMs:30000,restMs:15000,weightKg:16}};
+const legacyRevision={status:'approved',id:'legacy',plannedSessions:1,goals:[legacySwingGoal]};
+const legacyStart='2026-12-07';
+const runGoal = workout => h.weeklyPlan.summarize(legacyStart,legacyRevision,[workout],[]).goals[0];
+assert.equal(runGoal(historical).onTarget.fact,90000);
+assert.equal(runGoal(historical).onTarget.percent,100);
+const historicalFacts = workout => Array.from(h.historyFacts.trainingFacts(workout))
+  .filter(fact=>fact.source==='interval' && fact.phase.kind==='work');
+assert.deepEqual(historicalFacts(historical).map(fact=>fact.values.calculatedActiveMs),[30000,30000,26357,30000,30000,30000]);
+assert(historicalFacts(historical).every(fact=>fact.values.rounds===0));
+assert.deepEqual(historical,historicalCopy);
+assert.equal(runGoal(historical).measuredActiveMs,89842);
+const legacyPlan={id:'december',weekStart:legacyStart,revisions:[legacyRevision]};
+const legacyExport=workout=>h.analyticsExport.build({history:[workout],plans:[legacyPlan]},'2026-12-10','2026-12-10T09:00:00Z');
+const exported=legacyExport(historical);
+const phase8=exported.intervalPhases.find(phase=>phase.phaseId==='8');
+assert.equal(phase8.calculation,'normalized');
+assert.equal(phase8.measuredActiveMs,29948);
+assert.equal(phase8.calculatedActiveMs,30000);
+assert.equal(phase8.measuredStatus,'interrupted');
+assert.equal(exported.planExecution[0].revisions[0].goals[0].onTarget.fact,90000);
+const swingSeries = archive => archive.progress.exercises.find(exercise=>exercise.exerciseId===swing)
+  .periods[0].metrics.find(metric=>metric.id==='activeMs').series[0];
+assert.equal(swingSeries(exported).points[0].value,90000);
+assert.equal(swingSeries(exported).points[0].measuredActiveMs,89842);
+assert.deepEqual(Array.from(swingSeries(exported).points[0].loadsKg),[null]);
+
+const corrected=structuredClone(historical);
+corrected.intervalRuns[0].results[5].correction={durationMs:30000,status:'completed'};
+corrected.intervalRuns[0].phases[8].weightKg=16;
+const manual=legacyExport(corrected);
+const thirdBurpee=manual.intervalPhases.find(phase=>phase.phaseId==='5');
+assert.equal(thirdBurpee.measuredActiveMs,26357);
+assert.equal(thirdBurpee.measuredStatus,'interrupted');
+assert.equal(thirdBurpee.calculation,'manual');
+assert.equal(thirdBurpee.calculatedActiveMs,30000);
+assert.equal(thirdBurpee.status,'completed');
+assert.equal(historicalFacts(corrected).find(fact=>fact.phase.id==='5').values.rounds,1);
+assert.equal(runGoal(corrected).onTarget.fact,90000);
+assert.deepEqual(Array.from(swingSeries(manual).points[0].loadsKg),[16,null]);
+
+const boundary=(durationMs,status,advanced=true)=> {
+  const copy=structuredClone(historical);
+  const run=copy.intervalRuns[0];
+  Object.assign(run.results[1],{durationMs,status});
+  if(!advanced)run.results.length=2;
+  return historicalFacts(copy)[0].values.calculatedActiveMs;
+};
+assert.equal(boundary(29000,'completed',false),30000);
+assert.equal(boundary(28999,'completed',false),28999);
+assert.equal(boundary(29000,'interrupted'),30000);
+assert.equal(boundary(28999,'interrupted'),28999);
+assert.equal(boundary(29000,'interrupted',false),29000);
+assert.equal(boundary(29000,'skipped'),29000);
+assert.equal(boundary(0,'interrupted'),0);
+const noSignature=structuredClone(historical);
+noSignature.intervalRuns[0].results[11].status='skipped';
+assert.equal(historicalFacts(noSignature).at(-1).values.calculatedActiveMs,29941);
+console.log('PASS: historical interval evidence, one-second boundary, manual overrides, raw data, and unified export.');

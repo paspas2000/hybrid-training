@@ -49,7 +49,7 @@
     } finally { save.disabled = closed; }
   };
 
-  db.open({ recovery: true, protocol: 7 }).then(async () => {
+  db.open({ recovery: true, protocol: 8 }).then(async () => {
     const data = await db.snapshot();
     status.textContent = 'Доступно тренировок: ' + data.history.length + '.';
     save.disabled = closed;

@@ -49,7 +49,7 @@ function validateEnvelope(source) {
   if (source.schemaVersion === 9 && (source.kind !== 'full' || !source.settings || Array.isArray(source.settings) ||
       typeof source.settings !== 'object' || !Array.isArray(source.conflicts) ||
       !Number.isSafeInteger(source.sourceRevision) || source.sourceRevision < 0 ||
-      ![undefined, 4, 5, 6].includes(source.storageVersion))) {
+      ![undefined, 4, 5, 6, 7, 8].includes(source.storageVersion))) {
     throw Error('Expected a full v9 snapshot with a supported storage protocol.');
   }
 }

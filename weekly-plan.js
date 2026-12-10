@@ -6,7 +6,7 @@
   const thresholdRatio = 0.8;
   const metrics = {
     successfulAttempts: 'Успешные попытки', reps: 'Повторы', sets: 'Подходы',
-    volume: 'Объём, кг', distanceM: 'Дистанция, м', activeMs: 'Работа, мин', rounds: 'Круги'
+    volume: 'Объём, кг', distanceM: 'Дистанция, м', activeMs: 'Работа, с', rounds: 'Круги'
   };
 
   function shiftDay(day, offset) {
@@ -95,6 +95,9 @@
       const { block, exerciseId, exercise, record, values } = fact;
       const working = qualified(fact, references) === true;
       const load = { ...fact, block, exerciseId, values: { ...values }, working };
+      if (fact.source === 'interval' && values.calculatedActiveMs !== undefined) {
+        load.values.activeMs = values.calculatedActiveMs;
+      }
       loads.push(load);
       if (exercise?.groupId) {
         const key = JSON.stringify([exercise.groupId, exerciseId]);
@@ -130,9 +133,8 @@
     if (goal.block === 'anaerobic') {
       if (item.source !== 'interval' || item.phase.kind !== 'work') return 'unknown';
       if (item.phase.durationMs !== target.workMs ||
-          item.scheduledRestMs !== null && item.scheduledRestMs !== target.restMs ||
-          target.weightKg !== undefined && item.loadKg !== null && item.loadKg !== target.weightKg) return 'different';
-      if (item.scheduledRestMs === null || target.weightKg !== undefined && item.loadKg === null) return 'unknown';
+          item.scheduledRestMs !== null && item.scheduledRestMs !== target.restMs) return 'different';
+      if (item.scheduledRestMs === null) return 'unknown';
       return 'exact';
     }
     let actual;
@@ -164,7 +166,10 @@
     }
     const attempts = goal.block === 'skill' && items.some(item => item.olympic && item.outcome?.successful + item.outcome?.failed > 0)
       ? items.reduce((sum, item) => sum + (item.olympic ? item.outcome?.failed ?? 0 : 0), 0) : null;
-    return { ...row, total, incomplete, intensityVolumes, distribution, onTarget, failedAttempts: attempts };
+    const measured = goal.block === 'anaerobic' && goal.metric === 'activeMs' && known.length
+      ? { measuredActiveMs: known.reduce((sum, item) => sum +
+        (item.source === 'interval' ? item.result.durationMs : item.values.activeMs), 0) } : {};
+    return { ...row, total, incomplete, intensityVolumes, distribution, onTarget, failedAttempts: attempts, ...measured };
   }
 
   function progress(target, fact) {

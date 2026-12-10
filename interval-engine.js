@@ -2,6 +2,7 @@
 (() => {
   const maxWorkPhases = 1000;
   const deadlineGraceMs = 150;
+  const workDeadlineGraceMs = 1000;
   const empty = Object.freeze([]);
   const issued = new WeakSet();
   const phaseCommands = ['tick', 'skip'];
@@ -172,7 +173,7 @@
   // Sample nowMs when applying the command. Tick and skip use the phase
   // revision; session controls use the global revision. The first effective
   // global command at a revision invalidates competing global commands.
-  function transition(state, input, nowMs, foreground = true) {
+  function transition(state, input, nowMs, observation = true) {
     const unchanged = (error = null) => ({ state, events: empty, changed: false, error });
     if (!issued.has(state)) return unchanged('INVALID_STATE');
     const command = readCommand(input);
@@ -228,6 +229,22 @@
       if (!next.phaseStarted) begin();
     } else if (type === 'gap') {
       next.status = 'paused';
+    } else if (type === 'tick' && observation === 'background') {
+      // The first phase was running when the page became hidden. Advance
+      // elapsed rest and transitions, but start the next work phase on return.
+      let elapsed = nowMs - state.lastNowMs;
+      while (current()) {
+        const remaining = current().durationMs - next.elapsedMs;
+        if (elapsed < remaining) {
+          next.elapsedMs += elapsed;
+          break;
+        }
+        elapsed -= remaining;
+        next.elapsedMs += remaining;
+        close('completed');
+        if (current()?.kind === 'work') break;
+      }
+      if (!next.phaseStarted) begin();
     } else {
       let expired = false;
       if (next.status === 'running') {
@@ -235,7 +252,8 @@
         const remaining = current().durationMs - next.elapsedMs;
         // Foreground scheduling jitter can close this phase at its deadline.
         // Never carry the overshoot into the next phase.
-        const completed = delta >= remaining && delta - remaining <= (foreground ? deadlineGraceMs : 0);
+        const grace = current().kind === 'work' ? workDeadlineGraceMs : deadlineGraceMs;
+        const completed = delta >= remaining && delta - remaining <= (observation === true ? grace : 0);
         if (delta <= remaining || completed) next.elapsedMs += Math.min(delta, remaining);
         if (delta >= remaining) {
           close(completed ? 'completed' : 'interrupted');

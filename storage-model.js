@@ -101,11 +101,22 @@
         if (run.status === 'running' && (run.phaseId === undefined || run.checkpointAt === undefined) ||
           run.status === 'finished' && run.phaseId !== undefined) fail('checkpoint фазы');
         list(run.results, 10000, result => {
-          fields(result, ['phaseId', 'status', 'durationMs'], joined ? [] : ['reps']);
+          fields(result, ['phaseId', 'status', 'durationMs'], joined ? ['correction'] : ['reps', 'correction']);
           member(result.status, joined ? ['completed', 'skipped', 'interrupted'] : ['completed', 'skipped', 'partial', 'interrupted']);
           duration(result.durationMs);
           if (!phases.has(result.phaseId) || result.durationMs > phases.get(result.phaseId).durationMs) fail('результат фазы');
           if (result.reps !== undefined) integer(result.reps);
+          if (result.correction !== undefined) {
+            const correction = result.correction;
+            fields(correction, [], ['durationMs', 'status']);
+            if (run.status !== 'finished' || phases.get(result.phaseId).kind !== 'work' ||
+                correction.durationMs === undefined && correction.status === undefined) fail('поправка интервала');
+            if (correction.durationMs !== undefined) {
+              duration(correction.durationMs);
+              if (correction.durationMs > 86400000) fail('длительность поправки интервала');
+            }
+            if (correction.status !== undefined) member(correction.status, ['completed', 'skipped', 'interrupted']);
+          }
         }, result => result.phaseId);
         if (joined) {
           confirmedMs += validateJoinedRun(run);

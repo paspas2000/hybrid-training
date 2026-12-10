@@ -294,7 +294,7 @@
       return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
     };
     const precision = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
-    const exact = ms => precision.format(ms / 1000) + ' с';
+    const wholeSeconds = ms => Math.round(ms / 1000) + ' с';
 
     function measurementFields(profile) {
       return profile ? Hybrid.recording.fields(profile).filter(key => ['reps', 'weightKg', 'addedWeightKg'].includes(key)) : [];
@@ -388,9 +388,9 @@
       $('progress').max = planned;
       $('progress').value = observedWork.length;
       setText('progress-label', 'Пройдено интервалов · ' + observedWork.length + ' / ' + planned);
-      setText('work-total', exact(observed.work));
-      setText('rest-total', exact(observed.rest));
-      setText('transition-total', exact(observed.transition));
+      setText('work-total', wholeSeconds(observed.work));
+      setText('rest-total', wholeSeconds(observed.rest));
+      setText('transition-total', wholeSeconds(observed.transition));
       $('toggle').textContent = run.status === 'paused' ? 'Продолжить' : 'Пауза';
       for (const id of ['toggle', 'skip', 'finish']) {
         $(id).hidden = finished || state.recoveryRequired;
@@ -468,5 +468,84 @@
     return { refresh, publish };
   }
 
+  const phaseStatus = { completed:'Завершён', interrupted:'Прерван', skipped:'Пропущен', partial:'Частичный' };
+
+  function renderIntervalEdit(root, facts, { nameFor, profileFor, update, el }) {
+    const groups = new Map();
+    const seconds = ms => Math.round(ms / 1000) + ' с';
+    const rows = root.querySelector('#interval-edit-exercises');
+    root.hidden = !facts.length;
+    rows.replaceChildren();
+    for (const fact of facts) {
+      const { phase, run, exerciseId } = fact;
+      const id = JSON.stringify([run.id, exerciseId, phase.exerciseIndex]);
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(fact);
+    }
+
+    for (const group of groups.values()) {
+      const name = nameFor(group[0].exerciseId);
+      const groupNode = el('details', '', 'section-disclosure');
+      const measured = group.reduce((sum, fact) => sum + fact.result.durationMs, 0);
+      groupNode.append(el('summary', name + ' · ' + seconds(measured)));
+      for (const [index, fact] of group.entries()) {
+        const { exerciseId, phase, result, values, scheduledRestMs } = fact;
+        const round = phase.round ?? index + 1;
+        const profile = profileFor(exerciseId);
+        const fields = profile ? Hybrid.recording.fields(profile) : [];
+        const row = el('fieldset', '', 'interval-row');
+        row.dataset.phase = phase.id;
+        const planned = 'Работа ' + seconds(phase.durationMs) + ' · отдых ' +
+          (scheduledRestMs === null ? '—' : seconds(scheduledRestMs));
+        row.append(el('legend', 'Раунд ' + round), el('p', planned, 'muted'));
+        const measuredText = el('p', 'Замер · ' + seconds(result.durationMs) + ' · ' + phaseStatus[result.status], 'muted');
+        const volume = el('p', '', 'muted');
+        row.append(measuredText, volume);
+        const refresh = () => {
+          const correction = result.correction;
+          volume.textContent = correction
+            ? 'Ручная поправка · ' + seconds(correction.durationMs ?? result.durationMs) +
+              ' · ' + phaseStatus[correction.status ?? result.status]
+            : fact.automaticActiveMs !== result.durationMs
+              ? 'Расчётное время · ' + seconds(fact.automaticActiveMs) : '';
+          volume.hidden = !volume.textContent;
+        };
+        refresh();
+
+        function field(label, key, input, value, read) {
+          const wrapper = el('label', label);
+          input.dataset.intervalEdit = key;
+          input.value = value ?? '';
+          wrapper.append(input);
+          row.append(wrapper);
+          input.onchange = () => {
+            if (!input.reportValidity()) return;
+            if (update(fact, key, input.value === '' ? undefined : read(input))) refresh();
+          };
+        }
+        function numeric(label, key, value, max, step = '1', placeholder = 'Не указано') {
+          const input = el('input');
+          Object.assign(input, {type:'number', min:'0', max:String(max), step, placeholder,
+            inputMode:step === '1' ? 'numeric' : 'decimal'});
+          field(label, key, input, value, node => node.valueAsNumber);
+        }
+        const weightField = fields.find(key => key === 'weightKg' || key === 'addedWeightKg');
+        if (weightField || fact.loadKg !== null) {
+          numeric(weightField ? Hybrid.recording.weightLabel(profile) : 'Вес, кг', 'weight', fact.loadKg, 100000, 'any');
+        }
+        if (fields.includes('reps') || values.reps !== undefined) numeric('Повторения', 'reps', values.reps, 100000);
+        numeric('Уточнённая работа, с', 'durationMs', result.correction?.durationMs == null
+          ? null : result.correction.durationMs / 1000, 86400, '0.001', 'Без поправки');
+        const status = el('select');
+        status.append(new Option('Исходный статус', ''));
+        for (const key of ['completed','interrupted','skipped']) status.add(new Option(phaseStatus[key], key));
+        field('Статус', 'status', status, result.correction?.status, node => node.value);
+        groupNode.append(row);
+      }
+      rows.append(groupNode);
+    }
+  }
+
   Hybrid.createIntervalView = createIntervalView;
+  Hybrid.renderIntervalEdit = renderIntervalEdit;
 })();

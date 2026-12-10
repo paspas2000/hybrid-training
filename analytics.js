@@ -51,7 +51,7 @@
       ['sets','Подходы','','load']
     ],
     anaerobic: [
-      ['activeMs','Подтверждённая работа','мс'], ['rounds','Завершённые рабочие фазы',''],
+      ['activeMs','Активное время','мс'], ['rounds','Завершённые рабочие фазы',''],
       ['restMs','Отдых','мс','load'], ['weight','Нагрузка','кг','load'],
       ['reps','Повторения и контрольные замеры',''], ['workRate','Темп работы','повт./мин']
     ],
@@ -126,18 +126,21 @@
   }
 
   function intervalSeries(fact, control) {
-    const { phase, result, protocol, protocolParts, loadKg, standard, ambiguous, mergedRest } = fact;
-    const key = [protocol, standard, loadKg];
+    const { phase, result, protocol, protocolParts, loadKg, standard, ambiguous, mergedRest, status } = fact;
+    const key = [protocol, standard];
     if (mergedRest) key.push('merged-rest', phase.durationMs);
-    if (control) key.push(phase.round ?? phase.id, result.durationMs, result.status);
-    const label = 'Интервалы · ' + protocolParts.filter(([kind]) => kind === 'work')
-      .map(([, , work, weight, rest]) => 'работа ' + work / 1000 + ' с · отдых ' +
-        (typeof rest === 'number' ? rest / 1000 + ' с' : '—') + (weight == null ? '' : ' · ' + weight + ' кг')).join(' / ') +
-      (mergedRest ? ' · отдых со сменой ' + phase.durationMs / 1000 + ' с' : '') +
-      (loadKg == null || loadKg === phase.weightKg ? '' : ' · нагрузка ' + loadKg + ' кг') +
-      (control ? ' · раунд ' + (phase.round ?? '—') + ' · факт ' + result.durationMs / 1000 + ' с' : '');
+    const durationMs = result.correction?.durationMs ?? result.durationMs;
+    if (control) key.push(phase.round ?? phase.id, durationMs, status, loadKg);
+    const seconds = ms => Math.round(ms / 1000) + ' с';
+    const protocols = new Map(protocolParts.filter(([kind, id]) => kind === 'work' && id === fact.exerciseId)
+      .map(([, , work, rest]) => [JSON.stringify([work, rest]), 'работа ' + seconds(work) + ' · отдых ' +
+        (typeof rest === 'number' ? seconds(rest) : '—')]));
+    const label = 'Интервалы · ' + [...protocols.values()].join(' / ') +
+      (mergedRest ? ' · отдых со сменой ' + seconds(phase.durationMs) : '') +
+      (control ? ' · раунд ' + (phase.round ?? '—') + ' · ' + seconds(durationMs) +
+        (loadKg === null ? '' : ' · ' + loadKg + ' кг') : '');
     return { key, label, comparable: standard !== null && !ambiguous &&
-      (loadKg !== null || ['burpee','run','shuttle-run'].includes(fact.exerciseId)),
+      (!control || loadKg !== null || h.recording.defaults[fact.exerciseId]?.weight === 'none'),
       reason: ambiguous ? 'Базовый отдых и смена упражнения неразличимы.' :
         standard === null ? 'Стандарт выполнения не зафиксирован.' : 'Нагрузка интервала не зарегистрирована.' };
   }
@@ -194,6 +197,15 @@
       if (!points.has(identity)) points.set(identity,{date,workoutId,sourceId,maximum,
         sum:0,max:-Infinity,numerator:0,denominator:0,observations:0,unknown:0});
       const point = points.get(identity);
+      if (fact.source === 'interval' && fact.phase.kind === 'work') {
+        point.loadsKg ??= new Set();
+        point.loadsKg.add(fact.loadKg);
+        if (fact.calculation !== 'measured') {
+          point.adjustments ??= new Set();
+          point.adjustments.add(fact.calculation);
+        }
+        if (metric === 'activeMs') point.measuredActiveMs = (point.measuredActiveMs ?? 0) + fact.result.durationMs;
+      }
       if (value === null) { point.unknown++; return; }
       point.sum += value;
       point.max = Math.max(point.max,value);
@@ -216,11 +228,12 @@
         if (fact.source === 'interval') {
           const { phase,result,values,loadKg } = fact;
           if (result.status === 'open') continue;
-          const work = phase.kind === 'work', control = metric === 'reps' || metric === 'workRate';
+          const work = phase.kind === 'work', control = metric === 'workRate';
+          const durationMs = result.correction?.durationMs ?? result.durationMs;
           if (control && (!work || values.reps == null)) continue;
-          const value = { activeMs:work?values.activeMs:null, restMs:phase.kind==='rest'?result.durationMs:null,
-            rounds:work?values.rounds:null, reps:values.reps??null, weight:work&&result.durationMs>0?loadKg:null,
-            workRate:control && values.reps!=null && result.durationMs>0 ? values.reps / (result.durationMs / 60000) : null }[metric];
+          const value = { activeMs:work?values.calculatedActiveMs:null, restMs:phase.kind==='rest'?result.durationMs:null,
+            rounds:work?values.rounds:null, reps:values.reps??null, weight:work&&durationMs>0?loadKg:null,
+            workRate:control && durationMs>0 ? values.reps / (durationMs / 60000) : null }[metric];
           if (value == null) continue;
           add(fact,intervalSeries(fact,control),{value},{maximum:metric==='weight'||control,individual:control});
           continue;
@@ -242,16 +255,16 @@
           comparable: fixed !== null && basisKnown && (block!=='capacity'||Number.isInteger(fact.implements)),
           reason: 'Для сравнения нужны одинаковые условия и измеренный вес или дистанция.' };
         if (block === 'anaerobic') {
+          if (fact.linked) continue; // Measurements on a known phase are included above.
           const note = /^Контрольный замер · раунд (\d+)$/.exec(record.note || '');
           const candidates = note && intervalFacts.filter(item=>item.phase.kind==='work' && item.phase.round===Number(note[1]));
-          const linked = fact.linked || (candidates?.length===1 ? candidates[0] : null);
-          if (linked && (metric==='reps' || metric==='workRate')) {
-            if (fact.values.reps == null || metric==='workRate' && (!fact.linked || linked.result.durationMs<=0)) continue;
+          const linked = candidates?.length===1 ? candidates[0] : null;
+          if (linked && metric==='reps') {
+            if (fact.values.reps == null) continue;
             const source = intervalSeries(linked,true);
             add(fact,{...source,key:[source.key,profile,exercise.variant??'',fact.basis],
-              comparable:source.comparable&&Boolean(fact.linked),
-              reason:fact.linked?source.reason:'Связь старого замера с фазой не подтверждена.'},
-              {value:metric==='reps'?fact.values.reps:fact.values.reps/(linked.result.durationMs/60000)},
+              comparable:false, reason:'Связь старого замера с фазой не подтверждена.'},
+              {value:fact.values.reps},
               {maximum:true,individual:true});
             continue;
           }
@@ -276,6 +289,9 @@
       const value = !point.observations || ['volume','workingVolume'].includes(metric) && point.unknown ? null :
         metric==='successRate' ? point.numerator / point.denominator * 100 : point.maximum ? point.max : point.sum;
       return { date:point.date,value,workoutId:point.workoutId,sourceId:point.sourceId,observations:point.observations,
+        ...(point.loadsKg ? { loadsKg:[...point.loadsKg] } : {}),
+        ...(point.adjustments ? { adjustments:[...point.adjustments] } : {}),
+        ...(point.measuredActiveMs !== undefined ? { measuredActiveMs:point.measuredActiveMs } : {}),
         incomplete:point.unknown>0,...(metric==='successRate' ? { successful:point.numerator,failed:point.denominator-point.numerator } : {}) };
     });
     const points = seriesPoints(protocol);

@@ -6,7 +6,8 @@
   const decimal = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
   const calendar = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const editionDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
-  const number = (value, metric) => value === null ? '—' : decimal.format(metric === 'activeMs' ? value / 60000 : value);
+  const number = (value, metric) => value === null ? '—' :
+    metric === 'activeMs' ? Math.round(value / 1000) + ' с' : decimal.format(value);
   const title = start => {
     const end = shiftDay(start, 6);
     const date = value => calendar.format(new Date(value + 'T12:00:00Z'));
@@ -92,7 +93,7 @@
         row.goal = { exercise, block, metric, original: saved };
         if (!metric) return;
         const whole = ['reps', 'successfulAttempts'].includes(metric);
-        const target = numeric('target', metric === 'activeMs' && saved.target !== undefined ? saved.target / 60000 : saved.target,
+        const target = numeric('target', metric === 'activeMs' && saved.target !== undefined ? saved.target / 1000 : saved.target,
           whole ? 1 : Number.EPSILON, whole ? '1' : 'any');
         target.required = true;
         row.goal.target = target;
@@ -117,9 +118,8 @@
         } else if (block === 'anaerobic') {
           const work = numeric('work', intensity.workMs == null ? '' : intensity.workMs / 1000, 0.001);
           const rest = numeric('rest', intensity.restMs == null ? '' : intensity.restMs / 1000);
-          const weight = numeric('weight', intensity.weightKg);
-          Object.assign(row.goal, { work, rest, weight });
-          fields.append(labelled('Работа, с', work), labelled('Отдых, с', rest), labelled('Нагрузка, кг', weight));
+          Object.assign(row.goal, { work, rest });
+          fields.append(labelled('Работа, с', work), labelled('Отдых, с', rest));
         } else if (block) {
           const profile = Hybrid.recording.resolve({ ...entry, id: exercise.value });
           if (block !== 'capacity' && !['added', 'implement', 'total'].includes(profile.weight) && !intensity.basis) return;
@@ -154,15 +154,14 @@
     function values(row) {
       const { exercise, block, metric, target, original, weight, basis, speed, mode, work, rest } = row.goal;
       const goal = { exerciseId: exercise.value, metric,
-        target: metric === 'activeMs' ? Math.round(target.valueAsNumber * 60000) : target.valueAsNumber };
+        target: metric === 'activeMs' ? Math.round(target.valueAsNumber * 1000) : target.valueAsNumber };
       if (!block) return { ...original, ...goal };
       goal.block = block;
       if (mode) goal.mode = mode.value;
       if (speed?.value) goal.intensity = { speedKmh: speed.valueAsNumber };
-      if (work && (work.value || rest.value || weight.value)) {
+      if (work && (work.value || rest.value)) {
         if (!work.value || !rest.value) throw Error('Для интервального протокола укажи работу и отдых.');
         goal.intensity = { workMs: Math.round(work.valueAsNumber * 1000), restMs: Math.round(rest.valueAsNumber * 1000) };
-        if (weight.value) goal.intensity.weightKg = weight.valueAsNumber;
       } else if (basis && weight.value) goal.intensity = { weightKg: weight.valueAsNumber, basis };
       validateGoal(goal);
       return goal;
@@ -185,8 +184,8 @@
     function intensityText(goal) {
       const value = goal.intensity;
       if (!value) return '';
-      if (goal.block === 'anaerobic') return 'Работа ' + number(value.workMs / 1000) +
-        ' с · отдых ' + number(value.restMs / 1000) + ' с' + (value.weightKg === undefined ? '' : ' · ' + number(value.weightKg) + ' кг');
+      if (goal.block === 'anaerobic') return 'Работа ' + number(value.workMs, 'activeMs') +
+        ' · отдых ' + number(value.restMs, 'activeMs');
       if (goal.block === 'endurance') return number(value.speedKmh) + ' км/ч';
       return number(value.weightKg) + ' кг' + (value.basis === 'implement' ? ' на снаряд' :
         value.basis === 'added' ? value.weightKg === 0 ? ' · свой вес' : ' дополнительно' : '');
@@ -259,6 +258,8 @@
     }
 
     function appendGoalDetails(root, goal) {
+      if (goal.measuredActiveMs !== undefined && goal.measuredActiveMs !== goal.fact)
+        root.append(el('p', 'Замер таймера · ' + number(goal.measuredActiveMs, 'activeMs'), 'weekly-detail'));
       if (goal.incomplete) root.append(el('p', goal.total === null ? 'Измерений объёма нет.' :
         'Показан известный подытог. Часть измерений отсутствует.', 'weekly-detail'));
       if (goal.failedAttempts !== null) root.append(el('p', 'Неудачные попытки · ' + goal.failedAttempts, 'weekly-detail'));

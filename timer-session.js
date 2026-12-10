@@ -165,7 +165,7 @@
     return change;
   }
 
-  function intervalCommand(workout, runtime, type, sample, newId, config, save = true, foreground = true) {
+  function intervalCommand(workout, runtime, type, sample, newId, config, save = true, observation = true) {
     const run = unfinishedRun(workout);
     if (unfinishedRunning(workout)?.status === 'running') fail('Сначала поставь бег на паузу.');
     if (workout.lifecycle?.state === 'recoveryRequired' || runtime && !project(runtime, sample)) {
@@ -196,7 +196,7 @@
     const result = intervals.transition(active.state, {
       type, sessionToken: view.sessionToken, expectedRevision: phaseCommand ? view.phaseRevision : view.globalRevision,
       ...(phaseCommand ? { phaseId: view.phase.id } : {})
-    }, sample.mono, foreground);
+    }, sample.mono, observation);
     if (result.error) fail('Не удалось изменить состояние интервалов: ' + result.error);
     if (!result.changed && (type !== 'tick' || !save)) return { workout, runtime };
 
@@ -390,7 +390,7 @@
       change.intervalEvents);
   }
 
-  function checkpoint(workout, runtime, sample, save = true, foreground = true) {
+  function checkpoint(workout, runtime, sample, save = true, observation = true) {
     const run = unfinishedRun(workout);
     if (!project(runtime, sample)) {
       const prior = runtime?.interval?.sample;
@@ -399,7 +399,7 @@
       }
       return { workout: recoveredDraft(workout), runtime: null };
     }
-    if (run?.status === 'running') return intervalCommand(workout, runtime, 'tick', sample, undefined, undefined, save, foreground);
+    if (run?.status === 'running') return intervalCommand(workout, runtime, 'tick', sample, undefined, undefined, save, observation);
     if (runtime.running) return save ? checkpointRunning(workout, runtime, sample) :
       { workout, runtime: { ...runtime, running: { ...runtime.running, sample } } };
     return save ? checkpointClock(workout, runtime, sample) : { workout, runtime };

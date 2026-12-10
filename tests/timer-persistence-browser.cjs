@@ -79,6 +79,7 @@ async function main() {
         if(pageEvents)window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
         document.dispatchEvent(new Event('visibilitychange'));
       },[ms,pageEvents]);
+      const unlocked = () => page.waitForFunction(() => !document.querySelector('#today-view').inert);
       await advance(page,2000);
       await sleep(60000,true);
       await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.sectionTiming?.lower?.elapsedSec===62);
@@ -98,10 +99,21 @@ async function main() {
       await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.intervalRuns?.[0]?.phaseId==='1');
       await sleep(4000);
       await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.intervalRuns?.[0]?.openElapsedMs===4000);
-      await sleep(20000,true);
+      await unlocked();
+      await sleep(4500,true);
+      await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.intervalRuns?.[0]?.openElapsedMs===8500);
+      await unlocked();
+      await sleep(4500,true);
       await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.intervalRuns?.[0]?.phaseId==='2');
+      const afterLock=(await read(page)).draft.intervalRuns[0];
+      assert.deepEqual(afterLock.results.map(row=>[row.phaseId,row.status,row.durationMs]),[['0','completed',5000],['1','completed',10000]]);
+      assert.equal(afterLock.openElapsedMs,3000);
+      await unlocked();
+      await sleep(20000,true);
+      await waitForAsync(page,async()=> (await Hybrid.db.read()).draft?.intervalRuns?.[0]?.phaseId==='3');
       const saved=(await read(page)).draft.intervalRuns[0];
-      assert.deepEqual(saved.results.map(row=>[row.phaseId,row.status,row.durationMs]),[['0','completed',5000],['1','interrupted',4000]]);
+      assert.deepEqual(saved.results.map(row=>[row.phaseId,row.status,row.durationMs]),[
+        ['0','completed',5000],['1','completed',10000],['2','completed',5000]]);
       assert.equal(saved.openElapsedMs,0);
       await page.reload();
       await ready(page);

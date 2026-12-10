@@ -78,7 +78,7 @@
         if (old !== 0) throw new Error('База возникла в другой вкладке. Открой приложение снова.');
         createStores(db);
       });
-      const latest = [4, 5, 6, 7].includes(protocol) ? protocol : 3;
+      const latest = [4, 5, 6, 7, 8].includes(protocol) ? protocol : 3;
       if (!opened || opened.version < (recovery ? 3 : 2) || opened.version > latest) {
         opened?.close();
         throw new Error('Эта версия хранилища не поддерживается. Для базы v1 сначала открой совместимую версию v2.');
@@ -145,12 +145,12 @@
     if (recoveryMode) return deniedInRecovery();
     return withOpen(async () => {
       await writes;
-      if (![4, 5, 6, 7].includes(protocol)) throw protocolError(protocol);
+      if (![4, 5, 6, 7, 8].includes(protocol)) throw protocolError(protocol);
       if (connection?.version >= protocol) {
         if (commitUpgrade) throw protocolUpgradeConflict();
         return;
       }
-      if (![3, 4, 5, 6].includes(connection?.version) || !validRevision(revision)) throw protocolError(protocol);
+      if (![3, 4, 5, 6, 7].includes(connection?.version) || !validRevision(revision)) throw protocolError(protocol);
       const previous = connection;
       const previousVersion = previous.version;
       const expected = revision;
@@ -418,8 +418,13 @@
           tx.objectStore('settings').delete('editing');
         });
       })),
-    editing: (value, snapshotRevision) => protocolWrite(Hybrid.fullBackup.settingsProtocol({editing:value}), () =>
-      write(['settings'],tx=>value?tx.objectStore('settings').put(value,'editing'):tx.objectStore('settings').delete('editing'),false,snapshotRevision)),
+    editing: (value, snapshotRevision) => {
+      const protocol = Hybrid.fullBackup.settingsProtocol({editing:value});
+      const save = tx => value ? tx.objectStore('settings').put(value, 'editing') : tx.objectStore('settings').delete('editing');
+      if (snapshotRevision === undefined && protocol && connection?.version < protocol)
+        return enableProtocol(protocol, undefined, save);
+      return protocolWrite(protocol, () => write(['settings'], save, false, snapshotRevision));
+    },
     deleteWorkout: id => write(['history'], tx => tx.objectStore('history').delete(id)),
     import: (history, draft, catalog, templates, extra={}) => protocolWrite(
       Math.max(Hybrid.fullBackup.listProtocol(history), Hybrid.fullBackup.listProtocol(extra.corrections, item => item.after),

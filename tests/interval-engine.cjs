@@ -92,6 +92,19 @@ hidden.send('tick', 5050);
 hidden.send('tick', 5120, { foreground: false });
 assert.deepEqual(hidden.view(5120).facts[1], { phaseId: 1, status: 'interrupted', elapsedMs: 50 });
 
+const lock = session({mode:'sequential',exercises:[{...lift,workMs:10000,restMs:5000}]});
+lock.send('start',0);
+lock.send('tick',5000);
+lock.send('tick',13500);
+lock.send('tick',18000,{foreground:'background'});
+assert.deepEqual(lock.view(18000).facts[1],{phaseId:1,status:'completed',elapsedMs:10000});
+assert.equal(lock.view(18000).phase.kind,'rest');
+assert.equal(lock.view(18000).confirmedElapsedMs,3000);
+lock.send('tick',40000,{foreground:'background'});
+assert.deepEqual(lock.view(40000).facts[2],{phaseId:2,status:'completed',elapsedMs:5000});
+assert.equal(lock.view(40000).phase.kind,'work');
+assert.equal(lock.view(40000).confirmedElapsedMs,0);
+
 const loaded = session({ ...sequential, transitionMs: 500, exercises: [lift, { ...carry, weightKg: 16.5 }] });
 const loadedPlan = loaded.view(0).plan;
 assert.equal(loadedPlan.find(phase => phase.kind === 'transition').durationMs, 500);
@@ -120,20 +133,20 @@ assert.equal(late.view(10000).phase.id, 3);
 
 for (const [type, status, nextCue] of [['pause', 'paused', []], ['finish', 'finished', [{ type: 'sessionFinished' }]],
   ['skip', 'running', [{ type: 'phaseStarted', phaseId: 2, kind: 'rest' }]]]) {
-  for (const delay of [0, 1, 151]) {
+  for (const delay of [0, 1, 1000, 1001]) {
     const boundary = session();
     boundary.send('start', 0);
     boundary.send('tick', 5000);
     boundary.send('tick', 5040);
     assert.deepEqual(boundary.send(type, 5100 + delay), nextCue);
     const view = boundary.view(5100 + delay);
-    assert.deepEqual(view.facts[1], { phaseId: 1, status: delay > 150 ? 'interrupted' : 'completed', elapsedMs: delay > 150 ? 40 : 100 });
+    assert.deepEqual(view.facts[1], { phaseId: 1, status: delay > 1000 ? 'interrupted' : 'completed', elapsedMs: delay > 1000 ? 40 : 100 });
     assert.equal(view.status, status);
     assert.equal(view.phaseStarted, type === 'skip');
     if (type === 'pause') {
-      boundary.send('skip', 5300, { changed: false, error: 'INVALID_TRANSITION' });
-      assert.deepEqual(boundary.send('resume', 6000), [{ type: 'phaseStarted', phaseId: 2, kind: 'rest' }]);
-      assert.equal(boundary.view(6000).confirmedElapsedMs, 0);
+      boundary.send('skip', 6200, { changed: false, error: 'INVALID_TRANSITION' });
+      assert.deepEqual(boundary.send('resume', 6500), [{ type: 'phaseStarted', phaseId: 2, kind: 'rest' }]);
+      assert.equal(boundary.view(6500).confirmedElapsedMs, 0);
     }
   }
 }
