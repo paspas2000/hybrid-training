@@ -56,11 +56,11 @@ assert.equal(workout.sectionTiming.anaerobic.elapsedSec, 6);
 
 const snapshot = () => fullBackup.build({ revision: 1, history: [], conflicts: [], draft: workout }, at(sample(7500)));
 const beforeGap = fullBackup.parse(fullBackup.serialize(snapshot()));
-assert.equal(beforeGap.storageVersion, 4);
+assert.equal(beforeGap.storageVersion, 7);
 assert.deepEqual(beforeGap.settings.draft, workout);
 const malformed = structuredClone(beforeGap);
 delete malformed.storageVersion;
-assert.throws(() => fullBackup.validate(malformed), /v4/);
+assert.throws(() => fullBackup.validate(malformed), /v7/);
 const forged = structuredClone(beforeGap);
 forged.settings.draft.intervalRuns[0].results[0].durationMs = 4999;
 assert.throws(() => fullBackup.validate(forged), /фазы/);
@@ -117,13 +117,33 @@ assert.throws(() => model.validate(overAggregate, true), /сумма време�
 
 const conflict = { ...beforeGap, kind: 'conflict' };
 const archiveOnly = fullBackup.build({ revision: 1, history: [], conflicts: [{ id: 'archive', value: conflict }] }, at(sample(0)));
-assert.equal(archiveOnly.storageVersion, 4);
+assert.equal(archiveOnly.storageVersion, 7);
 assert.deepEqual(fullBackup.parse(fullBackup.serialize(archiveOnly)), archiveOnly);
 const badConflict = structuredClone(archiveOnly);
 delete badConflict.conflicts[0].value.storageVersion;
-assert.throws(() => fullBackup.validate(badConflict), /v4/);
+assert.throws(() => fullBackup.validate(badConflict), /v7/);
 const unfinishedConflict = structuredClone(archiveOnly);
 unfinishedConflict.conflicts[0].value.settings.draft.date = '';
 assert.deepEqual(fullBackup.parse(fullBackup.serialize(unfinishedConflict)), unfinishedConflict);
 assert.throws(() => fullBackup.validateConflict(unfinishedConflict.conflicts[0].value), /структура/);
 console.log('PASS: joined W2/E transitions, exact checkpoints, conservative recovery, measured work, and v9 validation.');
+
+workout = model.validate(model.empty());
+runtime = null;
+apply(session.intervalCommand(workout, runtime, 'start', sample(0), id, {
+  ...config, transitionMs: 2000, exercises: [config.exercises[0], {...config.exercises[1], weightKg: 16.5}]
+}));
+for (const ms of [5000,7000,8000]) checkpoint(ms);
+assert.equal(run().phases[Number(run().phaseId)].kind, 'transition');
+checkpoint(8600, true);
+const transitionBackup = fullBackup.build({revision:1,history:[],conflicts:[],draft:workout}, at(sample(8600)));
+const transitionDraft = fullBackup.parse(fullBackup.serialize(transitionBackup)).settings.draft;
+assert.equal(transitionDraft.intervalRuns[0].openElapsedMs, 600);
+runtime = null;
+workout = session.resolve(session.recoveredDraft(transitionDraft), 3000, sample(10));
+command('resume', 100);
+checkpoint(1505);
+assert.deepEqual(run().results.at(-1), {phaseId:'3',status:'completed',durationMs:2000});
+assert.equal(run().openElapsedMs, 0);
+assert.equal(run().phases[Number(run().phaseId)].weightKg, 16.5);
+console.log('PASS: separate timed transition and actual load survive v9 restore without counting the recovery gap.');

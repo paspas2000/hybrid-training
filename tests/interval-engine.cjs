@@ -26,8 +26,8 @@ function session(config = sequential) {
       if (phase) command.phaseId = phaseId;
       return command;
     },
-    apply(command, now, { error = null, changed = true } = {}) {
-      const result = transition(state, command, now);
+    apply(command, now, { error = null, changed = true, foreground = true } = {}) {
+      const result = transition(state, command, now, foreground);
       assert.equal(result.error, error);
       assert.equal(result.changed, changed);
       if (changed) {
@@ -78,6 +78,27 @@ assert.deepEqual(cues, [...plan.map(p => ({ type: 'phaseStarted', phaseId: p.id,
 atDeadline.send('finish', now + 1, { changed: false });
 atDeadline.send('resume', now + 1, { changed: false, error: 'SESSION_FINISHED' });
 
+const jitter = session(single);
+jitter.send('start', 0);
+jitter.send('tick', 5000);
+jitter.send('tick', 5050);
+jitter.send('tick', 5120);
+assert.deepEqual(jitter.view(5120).facts[1], { phaseId: 1, status: 'completed', elapsedMs: 100 });
+
+const hidden = session(single);
+hidden.send('start', 0);
+hidden.send('tick', 5000);
+hidden.send('tick', 5050);
+hidden.send('tick', 5120, { foreground: false });
+assert.deepEqual(hidden.view(5120).facts[1], { phaseId: 1, status: 'interrupted', elapsedMs: 50 });
+
+const loaded = session({ ...sequential, transitionMs: 500, exercises: [lift, { ...carry, weightKg: 16.5 }] });
+const loadedPlan = loaded.view(0).plan;
+assert.equal(loadedPlan.find(phase => phase.kind === 'transition').durationMs, 500);
+assert.equal(loadedPlan[4].durationMs, 30);
+assert.equal(loadedPlan.at(-1).restMs, 40);
+assert.equal(loadedPlan.at(-1).weightKg, 16.5);
+
 const late = session();
 late.send('start', 0);
 late.send('tick', 5000);
@@ -99,18 +120,18 @@ assert.equal(late.view(10000).phase.id, 3);
 
 for (const [type, status, nextCue] of [['pause', 'paused', []], ['finish', 'finished', [{ type: 'sessionFinished' }]],
   ['skip', 'running', [{ type: 'phaseStarted', phaseId: 2, kind: 'rest' }]]]) {
-  for (const delay of [0, 1]) {
+  for (const delay of [0, 1, 151]) {
     const boundary = session();
     boundary.send('start', 0);
     boundary.send('tick', 5000);
     boundary.send('tick', 5040);
     assert.deepEqual(boundary.send(type, 5100 + delay), nextCue);
     const view = boundary.view(5100 + delay);
-    assert.deepEqual(view.facts[1], { phaseId: 1, status: delay ? 'interrupted' : 'completed', elapsedMs: delay ? 40 : 100 });
+    assert.deepEqual(view.facts[1], { phaseId: 1, status: delay > 150 ? 'interrupted' : 'completed', elapsedMs: delay > 150 ? 40 : 100 });
     assert.equal(view.status, status);
     assert.equal(view.phaseStarted, type === 'skip');
     if (type === 'pause') {
-      boundary.send('skip', 5200, { changed: false, error: 'INVALID_TRANSITION' });
+      boundary.send('skip', 5300, { changed: false, error: 'INVALID_TRANSITION' });
       assert.deepEqual(boundary.send('resume', 6000), [{ type: 'phaseStarted', phaseId: 2, kind: 'rest' }]);
       assert.equal(boundary.view(6000).confirmedElapsedMs, 0);
     }

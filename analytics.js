@@ -126,17 +126,20 @@
   }
 
   function intervalSeries(fact, control) {
-    const { phase, result, protocol, loadKg, standard } = fact;
+    const { phase, result, protocol, protocolParts, loadKg, standard, ambiguous, mergedRest } = fact;
     const key = [protocol, standard, loadKg];
+    if (mergedRest) key.push('merged-rest', phase.durationMs);
     if (control) key.push(phase.round ?? phase.id, result.durationMs, result.status);
-    const label = 'Интервалы · ' + fact.run.phases.filter(p => p.kind === 'work' || p.kind === 'rest')
-      .map(p => (p.kind === 'work' ? 'работа ' : 'отдых ') + p.durationMs / 1000 + ' с' +
-        (p.weightKg != null ? ' · ' + p.weightKg + ' кг' : '')).join(' / ') +
-      (loadKg == null || phase.weightKg != null ? '' : ' · замер ' + loadKg + ' кг') +
+    const label = 'Интервалы · ' + protocolParts.filter(([kind]) => kind === 'work')
+      .map(([, , work, weight, rest]) => 'работа ' + work / 1000 + ' с · отдых ' +
+        (typeof rest === 'number' ? rest / 1000 + ' с' : '—') + (weight == null ? '' : ' · ' + weight + ' кг')).join(' / ') +
+      (mergedRest ? ' · отдых со сменой ' + phase.durationMs / 1000 + ' с' : '') +
+      (loadKg == null || loadKg === phase.weightKg ? '' : ' · нагрузка ' + loadKg + ' кг') +
       (control ? ' · раунд ' + (phase.round ?? '—') + ' · факт ' + result.durationMs / 1000 + ' с' : '');
-    return { key, label, comparable: standard !== null &&
+    return { key, label, comparable: standard !== null && !ambiguous &&
       (loadKg !== null || ['burpee','run','shuttle-run'].includes(fact.exerciseId)),
-      reason: standard === null ? 'Стандарт выполнения не зафиксирован.' : 'Нагрузка интервала не зарегистрирована.' };
+      reason: ambiguous ? 'Базовый отдых и смена упражнения неразличимы.' :
+        standard === null ? 'Стандарт выполнения не зафиксирован.' : 'Нагрузка интервала не зарегистрирована.' };
   }
 
   function runningSeries(fact, metric) {
@@ -216,7 +219,7 @@
           const work = phase.kind === 'work', control = metric === 'reps' || metric === 'workRate';
           if (control && (!work || values.reps == null)) continue;
           const value = { activeMs:work?values.activeMs:null, restMs:phase.kind==='rest'?result.durationMs:null,
-            rounds:work?values.rounds:null, reps:values.reps??null, weight:work?loadKg:null,
+            rounds:work?values.rounds:null, reps:values.reps??null, weight:work&&result.durationMs>0?loadKg:null,
             workRate:control && values.reps!=null && result.durationMs>0 ? values.reps / (result.durationMs / 60000) : null }[metric];
           if (value == null) continue;
           add(fact,intervalSeries(fact,control),{value},{maximum:metric==='weight'||control,individual:control});

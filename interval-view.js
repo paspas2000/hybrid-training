@@ -139,6 +139,12 @@
         const field = row.querySelector('[data-field=rounds]');
         field.hidden = circular();
         field.firstElementChild.disabled = circular();
+        const exerciseId = row.querySelector('select').value;
+        const profile = exerciseId ? measurementProfile(exerciseId) : null;
+        const weight = row.querySelector('[data-load]');
+        weight.hidden = !measurementFields(profile).some(key => key !== 'reps');
+        weight.querySelector('input').disabled = weight.hidden;
+        if (!weight.hidden) weight.firstElementChild.textContent = Hybrid.recording.weightLabel(profile);
       }
       $('add').disabled = rows.children.length >= 100;
     }
@@ -151,6 +157,12 @@
       select.required = true;
       label.textContent = 'Упражнение';
       label.append(select);
+      const weight = document.createElement('label'), weightLabel = document.createElement('span');
+      const load = document.createElement('input');
+      weight.dataset.load = '';
+      Object.assign(load, { type: 'number', min: '0', max: '100000', step: 'any', inputMode: 'decimal', placeholder: 'Не указан' });
+      weight.append(weightLabel, load);
+      select.addEventListener('change', () => { load.value = ''; });
       const move = document.createElement('button'), remove = document.createElement('button');
       move.dataset.move = '';
       remove.dataset.remove = '';
@@ -177,7 +189,7 @@
       actions.className = 'interval-row-actions';
       actions.append(move, remove);
       row.append(legend, label, number('Работа, сек', 'work', item.work, 1, 86400),
-        number('Отдых, сек', 'rest', item.rest, 0, 86400), number('Раунды', 'rounds', item.rounds, 1, 1000), actions);
+        number('Отдых, сек', 'rest', item.rest, 0, 86400), number('Раунды', 'rounds', item.rounds, 1, 1000), weight, actions);
       populate(select, item.exerciseId);
       rows.append(row);
       return select;
@@ -225,10 +237,14 @@
       const { mode, rounds, transition, exercises } = settings();
       const plan = {
         mode, transitionMs: transition * 1000,
-        exercises: exercises.map(item => ({
-          exerciseId: item.exerciseId, workMs: item.work * 1000, restMs: item.rest * 1000,
-          ...(circular() ? {} : { rounds: item.rounds })
-        })),
+        exercises: exercises.map((item, index) => {
+          const load = rows.children[index].querySelector('[data-load] input');
+          return {
+            exerciseId: item.exerciseId, workMs: item.work * 1000, restMs: item.rest * 1000,
+            ...(circular() ? {} : { rounds: item.rounds }),
+            ...(!load.disabled && load.value !== '' ? { weightKg: load.valueAsNumber } : {})
+          };
+        }),
         ...(circular() ? { rounds } : {})
       };
       if (!Hybrid.intervalEngine.create(plan).state) throw Error('Выбери упражнения. Лимит серии — 1000 рабочих интервалов.');
@@ -351,20 +367,21 @@
       const exercise = phase?.kind === 'work' ? phase : next;
       const observedWork = run.results.filter(result => run.phases[Number(result.phaseId)].kind === 'work');
       const planned = run.phases.filter(item => item.kind === 'work').length;
-      const observed = { work: 0, rest: 0 };
+      const observed = { work: 0, rest: 0, transition: 0 };
       for (const result of run.results) {
         const kind = run.phases[Number(result.phaseId)].kind;
-        if (kind === 'work' || kind === 'rest') observed[kind] += result.durationMs;
+        if (Object.hasOwn(observed, kind)) observed[kind] += result.durationMs;
       }
       const elapsed = view?.confirmedElapsedMs ?? run.openElapsedMs ?? 0;
-      if (phase?.kind === 'work' || phase?.kind === 'rest') observed[phase.kind] += elapsed;
+      if (phase && Object.hasOwn(observed, phase.kind)) observed[phase.kind] += elapsed;
       controls.dataset.phase = phase?.kind || 'finished';
       setText('phase', state.recoveryRequired ? 'Требуется восстановление' : finished ? 'Серия завершена'
         : state.waiting ? 'Сохранение · таймер приостановлен'
           : (run.status === 'paused' ? 'Пауза · ' : '') + phaseNames[phase.kind]);
-      setText('time', finished ? clock(observed.work + observed.rest) : clock(phase.durationMs - elapsed));
-      $('time').setAttribute('aria-label', finished ? 'Подтверждённое время работы и восстановления' : 'До конца фазы');
-      setText('exercise', exercise ? nameFor(exercise.exerciseId) : 'Итог серии');
+      setText('time', finished ? clock(observed.work + observed.rest + observed.transition) : clock(phase.durationMs - elapsed));
+      $('time').setAttribute('aria-label', finished ? 'Подтверждённое время работы, отдыха и смены' : 'До конца фазы');
+      setText('exercise', exercise ? nameFor(exercise.exerciseId) +
+        (exercise.weightKg === undefined ? '' : ' · ' + precision.format(exercise.weightKg) + ' кг') : 'Итог серии');
       $('burpee-standard').hidden = exercise?.exerciseId !== 'burpee';
       setText('next', exercise ? (phase.kind === 'rest' ? 'Далее · ' : '') + 'Раунд ' + exercise.round +
         (phase?.kind === 'work' && next ? ' · Далее ' + nameFor(next.exerciseId) : '') : '');
@@ -373,6 +390,7 @@
       setText('progress-label', 'Пройдено интервалов · ' + observedWork.length + ' / ' + planned);
       setText('work-total', exact(observed.work));
       setText('rest-total', exact(observed.rest));
+      setText('transition-total', exact(observed.transition));
       $('toggle').textContent = run.status === 'paused' ? 'Продолжить' : 'Пауза';
       for (const id of ['toggle', 'skip', 'finish']) {
         $(id).hidden = finished || state.recoveryRequired;
@@ -412,6 +430,8 @@
     $('new').onclick = () => {
       configureAfter = snapshot().run?.id;
       for (const select of rows.querySelectorAll('select')) populate(select, select.value);
+      for (const load of rows.querySelectorAll('[data-load] input')) load.value = '';
+      updateSetup();
       showError();
       refresh();
       $('mode').focus();

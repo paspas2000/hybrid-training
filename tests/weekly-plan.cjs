@@ -202,6 +202,22 @@ const linkedSession = {...intervalSession,sections:[section('anaerobic',row('bur
 }]))]};
 assert.equal(resultFor(intervalGoal,[linkedSession]).fact,19000);
 assert.equal(resultFor(typed('anaerobic','burpee',30000,{workMs:10000,restMs:5000,weightKg:12}),[linkedSession]).onTarget.fact,7000);
+const changeFixture = {...intervalSession, intervalVersion: 1, intervalRuns: [{
+  id:'legacy-combined', phases:[
+    {id:'0',kind:'work',exerciseId:'burpee',exerciseIndex:0,durationMs:10000},
+    {id:'1',kind:'rest',exerciseId:'burpee',exerciseIndex:0,durationMs:5000},
+    {id:'2',kind:'work',exerciseId:'burpee',exerciseIndex:0,durationMs:10000},
+    {id:'3',kind:'rest',exerciseId:'burpee',exerciseIndex:0,durationMs:9000},
+    {id:'4',kind:'transition',exerciseId:'kb-rotational-swing',exerciseIndex:1,durationMs:0},
+    {id:'5',kind:'work',exerciseId:'kb-rotational-swing',exerciseIndex:1,durationMs:10000}
+  ],
+  results:['0','2','5'].map(phaseId=>({phaseId,durationMs:10000,status:'completed'}))
+}]};
+assert.equal(resultFor(intervalGoal,[changeFixture]).onTarget.fact,20000);
+const missingRest = structuredClone(changeFixture);
+missingRest.intervalRuns[0].phases.splice(0,2);
+assert.equal(resultFor(intervalGoal,[missingRest]).intensityVolumes.unknown,10000);
+
 const treadmill = typed('endurance','run',500,{speedKmh:12.5},'treadmill');
 const runningWeek = {...workout(start,'run',section('endurance',row('run',[{id:'manual',durationSec:120,distanceM:500}]))),
   runningRuns:[{segments:[{durationMs:36000,speedKmh:10}],corrections:{activeMs:72000,distanceM:250}}]};

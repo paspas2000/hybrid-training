@@ -1,6 +1,7 @@
 'use strict';
 (() => {
   const maxWorkPhases = 1000;
+  const deadlineGraceMs = 150;
   const empty = Object.freeze([]);
   const issued = new WeakSet();
   const phaseCommands = ['tick', 'skip'];
@@ -47,15 +48,19 @@
     const exercises = [];
     let workCount = 0;
     for (let index = 0; index < count; index++) {
-      const item = readFields(ownValue(input, index),
-        circular ? ['exerciseId', 'workMs', 'restMs'] : ['exerciseId', 'workMs', 'restMs', 'rounds']);
+      const source = ownValue(input, index);
+      const keys = circular ? ['exerciseId', 'workMs', 'restMs'] : ['exerciseId', 'workMs', 'restMs', 'rounds'];
+      const hasWeight = source != null && Object.hasOwn(source, 'weightKg');
+      if (hasWeight) keys.push('weightKg');
+      const item = readFields(source, keys);
       if (!item
         || typeof item.exerciseId !== 'string' || item.exerciseId.length > 256 || !item.exerciseId.trim()
-        || !integer(item.workMs) || item.workMs === 0 || !integer(item.restMs)) return null;
+        || !integer(item.workMs) || item.workMs === 0 || !integer(item.restMs)
+        || hasWeight && (!Number.isFinite(item.weightKg) || item.weightKg < 0 || item.weightKg > 100000)) return null;
       const rounds = circular ? config.rounds : item.rounds;
       if (!integer(rounds) || rounds === 0 || rounds > maxWorkPhases - workCount) return null;
       workCount += rounds;
-      exercises.push({ exerciseId: item.exerciseId, workMs: item.workMs, restMs: item.restMs, rounds });
+      exercises.push({ ...item, rounds });
     }
 
     const phases = [];
@@ -63,15 +68,15 @@
     add('prepare', 5000);
     let previous = null;
     function addWork(exerciseIndex, round) {
-      const { exerciseId, workMs } = exercises[exerciseIndex];
+      const { exerciseId, workMs, restMs, weightKg } = exercises[exerciseIndex];
       const target = { exerciseId, exerciseIndex, round };
       if (previous !== null) {
         const changing = previous.exerciseIndex !== exerciseIndex;
-        const restMs = exercises[previous.exerciseIndex].restMs + (changing ? transitionMs : 0);
-        if (restMs > 0) add('rest', restMs, previous);
-        if (changing) add('transition', 0, target);
+        const previousRestMs = exercises[previous.exerciseIndex].restMs;
+        if (previousRestMs > 0) add('rest', previousRestMs, previous);
+        if (changing) add('transition', transitionMs, target);
       }
-      add('work', workMs, target);
+      add('work', workMs, { ...target, restMs, ...(weightKg === undefined ? {} : { weightKg }) });
       previous = target;
     }
     if (circular) {
@@ -106,7 +111,7 @@
         facts.length === 0 && elapsedMs === undefined) return invalid;
     for (const [index, phase] of plan.entries()) {
       if (phase?.id !== index || !['prepare', 'work', 'rest', 'transition'].includes(phase.kind) ||
-          !integer(phase.durationMs) || (phase.durationMs === 0) !== (phase.kind === 'transition')) return invalid;
+          !integer(phase.durationMs) || phase.durationMs === 0 && phase.kind !== 'transition') return invalid;
     }
     for (const [index, fact] of facts.entries()) {
       if (fact?.phaseId !== index || !['completed', 'skipped', 'interrupted'].includes(fact.status) ||
@@ -167,7 +172,7 @@
   // Sample nowMs when applying the command. Tick and skip use the phase
   // revision; session controls use the global revision. The first effective
   // global command at a revision invalidates competing global commands.
-  function transition(state, input, nowMs) {
+  function transition(state, input, nowMs, foreground = true) {
     const unchanged = (error = null) => ({ state, events: empty, changed: false, error });
     if (!issued.has(state)) return unchanged('INVALID_STATE');
     const command = readCommand(input);
@@ -208,11 +213,11 @@
       events.push(Object.freeze({ type: 'sessionFinished' }));
     }
     function begin() {
-      // Exercise changes are observable zero-duration phases, separate from rest.
+      // A change with no extra time still emits an event.
       while (current()) {
         next.phaseStarted = true;
         events.push(Object.freeze({ type: 'phaseStarted', phaseId: current().id, kind: current().kind }));
-        if (current().kind !== 'transition') return;
+        if (current().durationMs > 0) return;
         close('completed');
       }
       finish();
@@ -228,10 +233,12 @@
       if (next.status === 'running') {
         const delta = nowMs - state.lastNowMs;
         const remaining = current().durationMs - next.elapsedMs;
-        // A late sample gives no evidence about the tail of the expired phase.
-        if (delta <= remaining) next.elapsedMs += delta;
+        // Foreground scheduling jitter can close this phase at its deadline.
+        // Never carry the overshoot into the next phase.
+        const completed = delta >= remaining && delta - remaining <= (foreground ? deadlineGraceMs : 0);
+        if (delta <= remaining || completed) next.elapsedMs += Math.min(delta, remaining);
         if (delta >= remaining) {
-          close(delta === remaining ? 'completed' : 'interrupted');
+          close(completed ? 'completed' : 'interrupted');
           expired = true;
         }
       }

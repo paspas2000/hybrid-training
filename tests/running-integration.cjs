@@ -51,12 +51,12 @@ clock('toggle', 'endurance', 13000);
 checkpoint(14000, true);
 const savedRun = run();
 const envelope = fullBackup.build({ revision: 1, history: [], conflicts: [], draft: workout }, new Date(epoch).toISOString());
-assert.equal(envelope.storageVersion, 5);
+assert.equal(envelope.storageVersion, 7);
 assert.deepEqual(fullBackup.parse(fullBackup.serialize(envelope)), envelope);
 const invalid = structuredClone(envelope);
 invalid.storageVersion = 4;
-assert.throws(() => fullBackup.validate(invalid), /v5/);
-invalid.storageVersion = 5;
+assert.throws(() => fullBackup.validate(invalid), /v7/);
+invalid.storageVersion = 7;
 invalid.settings.draft.runningRuns.at(-1).openElapsedMs += 20000;
 assert.throws(() => fullBackup.validate(invalid), /времени бега/);
 invalid.settings.draft.runningRuns.at(-1).openElapsedMs = savedRun.openElapsedMs;
@@ -64,7 +64,7 @@ invalid.settings.draft.lifecycle.elapsedMs = 8000;
 assert.throws(() => fullBackup.validate(invalid), /времени бега/);
 const archive = { ...envelope, kind: 'conflict' };
 const wrapped = fullBackup.build({ revision: 1, history: [], conflicts: [{ id: 'archive', value: archive }] }, envelope.exportedAt);
-assert.equal(wrapped.storageVersion, 5);
+assert.equal(wrapped.storageVersion, 7);
 assert.deepEqual(fullBackup.parse(fullBackup.serialize(wrapped)), wrapped);
 
 apply(session.checkpoint(workout, runtime, sample(15000, 8000)));
@@ -117,4 +117,4 @@ const correctionOnly = { ...completed, intervalRuns: undefined, intervalVersion:
   sectionTiming: { endurance: completed.sectionTiming.endurance },
   runningRuns: [{ ...completed.runningRuns[0], segments: [], corrections: { activeMs: 1000, distanceM: 5 } }] };
 assert.equal(Hybrid.historyFacts.onlyUnconfirmedTiming(correctionOnly), false);
-console.log('PASS: joined W2/F segments, corrections, recovery, E coexistence and v9/v5 protocol.');
+console.log('PASS: joined W2/F segments, corrections, recovery, E coexistence and v9/v7 protocol.');

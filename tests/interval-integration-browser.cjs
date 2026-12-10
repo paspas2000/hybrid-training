@@ -85,7 +85,7 @@ async function main() {
     assert(await command(page, 'start', plan));
     const started = await read(page);
     assert.equal(started.revision, before.revision + 2);
-    assert.equal(await page.evaluate(() => Hybrid.db.version()), 4);
+    assert.equal(await page.evaluate(() => Hybrid.db.version()), 7);
     assert.equal(started.draft.lifecycle.activeBlock, 'anaerobic');
     await old.waitForFunction(() => probeClosed);
     await concurrent.locator('#storage-error').waitFor();
@@ -98,7 +98,7 @@ async function main() {
     const peer = await ctx.newPage();
     await peer.goto(app);
     await ready(peer);
-    assert.equal(await peer.evaluate(() => Hybrid.db.version()), 4);
+    assert.equal(await peer.evaluate(() => Hybrid.db.version()), 7);
 
     await advance(page, 1000);
     assert.equal((await read(page)).revision, started.revision);
@@ -139,7 +139,7 @@ async function main() {
     await page.locator('#export').click();
     const draftFile = await fs.readFile(await (await draftDownload).path());
     const draftBackup = JSON.parse(draftFile);
-    assert.equal(draftBackup.storageVersion, 4);
+    assert.equal(draftBackup.storageVersion, 7);
     assert.equal(draftBackup.settings.draft.intervalRuns[0].results.at(-1).durationMs, 750);
     assert.match(await rollback.evaluate(text => {
       try { Hybrid.fullBackup.parse(text); } catch (error) { return error.message; }
@@ -178,7 +178,7 @@ async function main() {
     await recovery.locator('#recovery-export').click();
     const historyFile = await fs.readFile(await (await exported).path());
     assert.deepEqual(JSON.parse(historyFile).history, finished.history);
-    assert.equal(JSON.parse(historyFile).storageVersion, 4);
+    assert.equal(JSON.parse(historyFile).storageVersion, 7);
     assert.match(await recovery.evaluate(() => Hybrid.db.deleteWorkout('ignored').catch(error => error.message)), /Режим восстановления/);
     await ctx.close();
 
@@ -193,7 +193,7 @@ async function main() {
       await restored.locator('#import-file').setInputFiles({ name: kind + '.json', mimeType: 'application/json', buffer: file });
       await restored.locator('#confirm-import').click();
       await restored.getByText('Полный снимок восстановлен.', { exact: false }).waitFor();
-      assert.equal(await restored.evaluate(() => Hybrid.db.version()), 4);
+      assert.equal(await restored.evaluate(() => Hybrid.db.version()), 7);
       const data = await read(restored);
       if (kind === 'draft') {
         assert.deepEqual(data.draft, draftBackup.settings.draft);
@@ -237,7 +237,7 @@ async function main() {
     assert.equal((await read(verifier)).draft.note, 'Later v3 revision');
     await race.close();
     assert.deepEqual(errors, []);
-    console.log('PASS: E and W2 entry points, stale commands, v3 → v4, rollback fencing, offline recovery, and full v9 restore.');
+    console.log('PASS: E and W2 entry points, stale commands, v3 → v7, rollback fencing, offline recovery, and full v9 restore.');
   } finally { await browser.close(); }
 }
 

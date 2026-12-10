@@ -47,6 +47,34 @@ async function main() {
     }
   };
 
+  async function checkDockOnPlan() {
+    await nav(page, 'plan');
+    const before = await page.evaluate(() => {
+      const viewport = window.visualViewport;
+      Object.defineProperty(viewport, 'height', { configurable: true, value: 590 });
+      Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: 30 });
+      document.querySelector('#plan-view').style.minHeight = '1800px';
+      window.scrollTo(0, 900);
+      viewport.dispatchEvent(new Event('resize'));
+      const dock = document.querySelector('.dock-shell');
+      return { bottom: dock.getBoundingClientRect().bottom, visibleEnd: viewport.height + viewport.offsetTop, y: scrollY };
+    });
+    try {
+      assert(before.y > 0);
+      assert(before.bottom <= before.visibleEnd, 'W5 dock must stay inside the visual viewport after scrolling');
+      await nav(page, 'stats');
+      await nav(page, 'history');
+      await nav(page, 'today');
+    } finally {
+      await page.evaluate(() => {
+        document.querySelector('#plan-view').style.minHeight = '';
+        delete visualViewport.height;
+        delete visualViewport.offsetTop;
+        visualViewport.dispatchEvent(new Event('resize'));
+      });
+    }
+  }
+
   async function exchangePlans() {
     const exchange = await browser.newContext({ viewport:{width:390,height:844}, acceptDownloads:true });
     exchange.setDefaultTimeout(7500);
@@ -250,6 +278,9 @@ async function main() {
 
   observe(page);
   try {
+    await page.goto(url);
+    await ready(page);
+    await checkDockOnPlan();
     await exchangePlans();
     await consolidation();
     await page.goto(url);

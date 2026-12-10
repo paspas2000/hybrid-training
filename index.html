@@ -92,7 +92,7 @@
               <label>На смену, сек<input id="interval-transition" type="number" min="0" max="86400" required value="10" inputmode="numeric"></label>
               <label id="interval-rounds-field" hidden>Круги<input id="interval-rounds" type="number" min="1" max="1000" required value="3" inputmode="numeric" disabled></label>
             </div>
-            <p class="interval-hint">Время на смену прибавляется к отдыху перед другим упражнением.</p>
+            <p class="interval-hint">Между упражнениями после отдыха идёт отдельная фаза смены. Вес укажи для этой серии, если он известен.</p>
             <div id="interval-exercises"></div>
             <button id="interval-add" type="button" class="text-button">+ Упражнение</button>
             <button id="interval-start" type="submit" class="primary">Начать интервалы</button>
@@ -120,7 +120,8 @@
             </div>
             <dl class="interval-totals workout-surface" aria-label="Подтверждённое время серии">
               <div><dt>Работа</dt><dd id="interval-work-total">0 с</dd></div>
-              <div><dt>Восстановление</dt><dd id="interval-rest-total">0 с</dd></div>
+              <div><dt>Отдых</dt><dd id="interval-rest-total">0 с</dd></div>
+              <div><dt>Смена</dt><dd id="interval-transition-total">0 с</dd></div>
             </dl>
             <details id="interval-measure" class="workout-surface" hidden>
               <summary>Записать контрольный замер</summary>

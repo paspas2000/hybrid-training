@@ -349,3 +349,31 @@ for(const exercise of json.progress.exercises)for(const period of exercise.perio
  assert.equal(metric.end,expected.end);
 }
 console.log('PASS: versioned analytical export preserves W5 evidence and matches W6 periods and comparable series.');
+
+const complex = (id, restMs, transitionMs, weightKg) => {
+  const phases = [
+    {kind:'work', exerciseId:'kb-rotational-swing', exerciseIndex:0, round:1, durationMs:30000, restMs, weightKg},
+    {kind:'rest', exerciseId:'kb-rotational-swing', exerciseIndex:0, round:1, durationMs:restMs},
+    {kind:'transition', exerciseId:'burpee', exerciseIndex:1, round:1, durationMs:transitionMs},
+    {kind:'work', exerciseId:'burpee', exerciseIndex:1, round:1, durationMs:30000, restMs}
+  ].map((phase, index) => ({...phase, id:String(index)}));
+  return {...w(day,sec('anaerobic')),id,intervalVersion:1,intervalRuns:[{
+    id:'burpee-v1-'+id, phases, results:phases.map(phase=>({phaseId:phase.id,status:'completed',durationMs:phase.durationMs}))
+  }]};
+};
+const intervalLoads = [complex('fast-change',15000,1000,16),complex('slow-change',15000,30000,16),
+  complex('different-rest',20000,1000,16),complex('different-load',15000,1000,20),
+  complex('unknown-load',15000,1000,undefined)];
+const swingProgress = metric => progress(intervalLoads,{
+  block:'anaerobic',exerciseId:'kb-rotational-swing',metric,period:'week',end:day,allSeries:true
+}).allSeries;
+assert.equal(swingProgress('activeMs').length,4);
+assert(swingProgress('activeMs').some(series=>series.comparable && series.points.length===2));
+assert.equal(swingProgress('activeMs').filter(series=>!series.comparable).length,1);
+assert.deepEqual(Array.from(swingProgress('weight').flatMap(series=>series.points.map(point=>point.value))).sort(),[16,16,16,20]);
+assert(swingProgress('restMs').some(series=>series.points.length===2 && series.points.every(point=>point.value===15000)));
+const swingGoal={block:'anaerobic',exerciseId:'kb-rotational-swing',metric:'activeMs',target:90000,
+  intensity:{workMs:30000,restMs:15000,weightKg:16}};
+const swingWeek=h.weeklyPlan.summarize(h.weeklyPlan.weekStart(day),{plannedSessions:5,goals:[swingGoal]},intervalLoads,[]);
+assert.deepEqual(JSON.parse(JSON.stringify(swingWeek.goals[0].intensityVolumes)),{exact:60000,different:60000,unknown:30000});
+console.log('PASS: independent transition time, base protocols, and measured interval load in W5/W6.');

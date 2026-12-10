@@ -354,7 +354,8 @@ button.frequency-row:focus-visible{outline-offset:-2px}
  --dock-height:64px;
  --dock-inset:12px;
  --dock-clearance:16px;
- --dock-reserve:calc(var(--dock-height) + var(--dock-inset) + var(--dock-clearance) + env(safe-area-inset-bottom));
+ --dock-bottom:calc(var(--dock-inset) + max(env(safe-area-inset-bottom), var(--visual-bottom-inset, 0px)));
+ --dock-reserve:calc(var(--dock-height) + var(--dock-bottom) + var(--dock-clearance));
  --a-main:#ffaa45;--a-sub:#459aff;
  --b-main:#c19aff;--b-sub:#d9ed65;
  --c-main:#ff638f;--c-sub:#55e6b9;
@@ -466,7 +467,7 @@ input:focus,textarea:focus{outline-color:var(--focus-color,var(--f-main))}
 #today-view .start-actions{margin:8px 0 10px}
 #today-view .start-actions button{flex:1;min-width:0;font-weight:550}
 .dock-shell{
- position:fixed;z-index:20;inset-inline:0;margin-inline:auto;bottom:calc(var(--dock-inset) + env(safe-area-inset-bottom));
+ position:fixed;z-index:20;inset-inline:0;margin-inline:auto;bottom:var(--dock-bottom);
  width:min(420px,calc(100% - 2 * var(--edge)));
  display:flex;align-items:stretch;gap:8px;min-block-size:var(--dock-height);pointer-events:none
 }
@@ -642,7 +643,7 @@ body:has(#today-view:not([hidden]) #block-workspace:not([hidden])) .topbar{paddi
 #block-workspace .block-add-actions{gap:6px}
 
 #compact-entry{
- --entry-bottom:calc(var(--dock-height) + var(--dock-inset) + 8px + env(safe-area-inset-bottom));
+ --entry-bottom:calc(var(--dock-height) + var(--dock-bottom) + 8px);
  position:fixed;z-index:21;inset:auto 0 var(--entry-bottom);
  width:min(520px,calc(100% - 2 * var(--edge)));
  max-height:min(46vh,340px,max(0px,calc(var(--entry-viewport-height,100vh) - 48px)));overflow:auto;
@@ -678,15 +679,10 @@ body:has(#today-view:not([hidden]) #block-workspace:not([hidden])) .topbar{paddi
 #compact-status{grid-column:1/-1;margin:0 0 2px;font-size:11px}
 #compact-entry:has(#compact-repeat[hidden]) .compact-entry-heading{grid-column:1/-1}
 #compact-save{background:var(--tile-main,var(--accent));color:var(--titanium)}
-#compact-entry[data-keyboard]{--entry-bottom:calc(var(--entry-keyboard-inset,0px) + 6px)}
 #compact-entry[data-keyboard="inline"]{visibility:hidden}
-body:has(#today-view:not([hidden]) #compact-entry:not([hidden])[data-keyboard]) .dock-shell{visibility:hidden}
 html:has(#today-view:not([hidden]) #compact-entry:not([hidden])){
  --workspace-reserve:calc(var(--dock-reserve) + var(--entry-height,0px) + 8px);
  scroll-padding-block-end:var(--workspace-reserve)
-}
-html:has(#today-view:not([hidden]) #compact-entry:not([hidden])[data-keyboard]){
- --workspace-reserve:calc(var(--entry-keyboard-inset,0px) + var(--entry-height,0px) + 14px)
 }
 body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) main{padding-block-end:var(--workspace-reserve)}
 body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:var(--workspace-reserve)}
@@ -1055,7 +1051,7 @@ body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:v
 .interval-actions{margin-top:8px}
 .interval-actions > button{min-height:52px;font-weight:700}
 #interval-finish,#interval-new{grid-column:1/-1}
-.interval-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+.interval-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0}
 .interval-totals dt{color:var(--muted);font-size:12px}
 .interval-totals dd{margin:4px 0 0;color:var(--e-main);font-size:20px;font-weight:730;font-variant-numeric:tabular-nums}
 .interval-totals div+div dd{color:var(--e-sub)}

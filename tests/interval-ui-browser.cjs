@@ -91,14 +91,21 @@ async function main() {
     await target('rounds').fill('2');
     await target('transition').fill('3');
     await row(0).locator('select').selectOption('kb-rotational-swing');
+    const loadField = row(0).locator('[data-load] input');
+    assert.equal(await loadField.inputValue(), '');
+    await loadField.fill('15.5');
     await row(0).locator('[data-field=work] input').fill('4');
     await row(0).locator('[data-field=rest] input').fill('2');
     await target('add').click();
     await row(1).locator('select').selectOption('burpee');
+    assert.equal(await row(1).locator('[data-load] input').isHidden(), true);
     await row(1).locator('[data-field=work] input').fill('4');
     await row(1).locator('[data-field=rest] input').fill('1');
+    await shot('00-setup');
     await target('start').click();
     await waitPhase('Подготовка');
+    const initialWork = (await db()).draft.intervalRuns[0].phases.filter(phase => phase.kind === 'work');
+    assert.deepEqual(initialWork.map(phase => phase.weightKg), [15.5, undefined, 15.5, undefined]);
     assert.equal(await text('time'), '00:05');
     assert.equal(await text('work-total'), '0 с');
     assert.equal((await db()).draft.sections.find(section => section.id === 'anaerobic').exercises.length, 0);
@@ -125,9 +132,9 @@ async function main() {
     assert.deepEqual(await tones(), [760, 760, 760, 660, 990, 760, 760, 760]);
     await advance(1000);
     await waitPhase('Восстановление');
-    assert.equal(await text('time'), '00:05');
+    assert.equal(await text('time'), '00:02');
     assert.equal(await text('work-total'), '4 с');
-    assert.deepEqual((await tones()).slice(-2), [520, 350]);
+    assert.deepEqual((await tones()).slice(8, 10), [520, 350]);
     await shot('03-rest');
 
     await advance(1000);
@@ -141,14 +148,17 @@ async function main() {
     await page.evaluate(() => { intervalTestHidden = false; });
     await release();
     await waitPhase('Восстановление');
-    assert.equal(await text('time'), '00:04', 'a delayed in-phase checkpoint preserves the remaining recovery');
+    assert.equal(await text('time'), '00:01', 'a delayed in-phase checkpoint preserves the remaining recovery');
     assert.equal(await text('rest-total'), '1 с');
 
     await target('measure').locator('summary').click();
     await target('reps').fill('12');
-    await target('weight').fill('15');
+    await target('weight').fill('15.5');
     assert.equal(await text('weight-label'), 'Вес одной гири, кг');
-    await advance(4000);
+    await advance(1000);
+    await waitPhase('Смена упражнения');
+    assert.equal(await text('time'), '00:03');
+    await advance(3000);
     await waitPhase('Работа');
     assert.equal(await text('exercise'), 'Бёрпи');
     assert.equal(await target('weight').evaluate(input => document.activeElement === input), true);
@@ -174,9 +184,9 @@ async function main() {
     await release();
     await waitPhase('Восстановление');
     await page.waitForFunction(() => document.querySelector('#interval-measure-status').textContent === 'Замер сохранён');
-    assert.equal(await text('time'), '00:04');
+    assert.equal(await text('time'), '00:01');
     assert.equal(await text('work-total'), '8 с');
-    assert.deepEqual((await tones()).slice(beforeRestCue.length), [520, 350]);
+    assert.deepEqual((await tones()).slice(beforeRestCue.length, beforeRestCue.length + 2), [520, 350]);
     const recorded = (await db()).draft;
     assert.equal(recorded.intervalRuns[0].results.at(-1).durationMs, 4000, 'work survives the delayed measurement write');
     const measurements = recorded.sections.find(section => section.id === 'anaerobic').exercises;
@@ -184,13 +194,13 @@ async function main() {
     assert.equal(measurements[0].exerciseId, 'kb-rotational-swing');
     assert.equal(measurements[0].records.length, 1);
     assert.equal(measurements[0].records[0].reps, 12);
-    assert.equal(measurements[0].records[0].weightKg, 15);
+    assert.equal(measurements[0].records[0].weightKg, 15.5);
     assert.equal(measurements[0].recording.weight, 'implement');
     assert.equal(await page.evaluate(exercise => Hybrid.model.metrics(exercise).volume, measurements[0]), undefined);
     await target('target').selectOption({ label: 'Бёрпи · раунд 1' });
     assert.equal(await target('weight-field').isVisible(), false, 'burpee supports repetitions without a weight field');
 
-    await advance(1000);
+    await advance(500);
     await holdWrite();
     await page.evaluate(() => { window.competingTicket = Hybrid.intervals.read().token; });
     await target('toggle').click();
@@ -202,7 +212,7 @@ async function main() {
     assert.deepEqual(await tones(), pausedSounds);
     await release();
     await waitPhase('Пауза · Восстановление');
-    assert.equal(await text('time'), '00:03');
+    assert.equal(await text('time'), '00:01');
     await holdWrite();
     await target('toggle').click();
     await writing();
@@ -210,14 +220,14 @@ async function main() {
     assert.deepEqual(await tones(), pausedSounds);
     await release();
     await waitPhase('Восстановление');
-    assert.equal(await text('time'), '00:03');
+    assert.equal(await text('time'), '00:01');
     assert.deepEqual(await tones(), pausedSounds);
     await page.reload();
     await ready();
     await waitPhase('Требуется восстановление');
     assert.deepEqual(await tones(), []);
     assert.equal(await text('work-total'), '8 с');
-    assert.equal(await text('rest-total'), '6 с');
+    assert.equal(await text('rest-total'), '2,5 с');
     await page.locator('#discard-gap').click();
     await waitPhase('Пауза · Восстановление');
     await target('toggle').click();
@@ -229,6 +239,8 @@ async function main() {
       skip.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
       skip.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
     });
+    await waitPhase('Смена упражнения');
+    await advance(3000);
     await waitPhase('Работа');
     assert.equal(await text('time'), '00:04');
     const skipped = (await db()).draft.intervalRuns[0];
@@ -237,11 +249,13 @@ async function main() {
     await target('finish').click();
     await waitPhase('Серия завершена');
     assert.equal(await text('work-total'), '8 с');
-    assert.equal(await text('rest-total'), '6 с');
+    assert.equal(await text('rest-total'), '2,5 с');
+    assert.equal(await text('transition-total'), '6 с');
     assert.deepEqual((await tones()).slice(-3), [523, 659, 784]);
     await shot('05-finished');
 
     await target('new').click();
+    assert.equal(await loadField.inputValue(), '');
     assert.equal(await target('mode').inputValue(), 'circular');
     assert.equal(await target('rounds').inputValue(), '2');
     assert.equal(await row(1).locator('select').inputValue(), 'burpee');
@@ -260,7 +274,8 @@ async function main() {
     const second = (await db()).draft.intervalRuns.at(-1);
     assert.deepEqual(second.phases.filter(phase => phase.kind === 'work').map(phase => [phase.exerciseId, phase.round]),
       [['kb-rotational-swing', 1], ['kb-rotational-swing', 2], ['burpee', 1]]);
-    assert.deepEqual(second.phases.filter(phase => phase.kind === 'rest').map(phase => phase.durationMs), [2000, 5000]);
+    assert.deepEqual(second.phases.filter(phase => phase.kind === 'rest').map(phase => phase.durationMs), [2000, 2000]);
+    assert.equal(second.phases.find(phase => phase.kind === 'transition').durationMs, 3000);
     const muted = await tones();
     await advance(2000);
     await advance(3000);
@@ -285,12 +300,15 @@ async function main() {
     assert.deepEqual((await tones()).slice(beforeWorkCue.length), [660, 990]);
     await advance(4000);
     await waitPhase('Восстановление');
-    await advance(5000);
+    await advance(2000);
+    await waitPhase('Смена упражнения');
+    await advance(3000);
     await waitPhase('Работа');
-    await advance(4000);
+    await advance(4050);
     await waitPhase('Серия завершена');
     assert.equal(await text('work-total'), '12 с');
-    assert.equal(await text('rest-total'), '7 с');
+    assert.equal(await text('rest-total'), '4 с');
+    assert.equal(await text('transition-total'), '3 с');
     assert.deepEqual((await tones()).slice(-3), [523, 659, 784]);
     const finishedTones = await tones();
     await advance(1000);

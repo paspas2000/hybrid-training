@@ -85,13 +85,15 @@
         runState(run, 'anaerobic');
         list(run.phases, 10000, phase => {
           fields(phase, ['id', 'kind', 'durationMs'],
-            joined ? ['exerciseId', 'exerciseIndex', 'round'] : ['exerciseId', 'weightKg', 'round', 'circle']);
+            joined ? ['exerciseId', 'exerciseIndex', 'round', 'restMs', 'weightKg'] : ['exerciseId', 'weightKg', 'round', 'circle']);
           id(phase.id);
           member(phase.kind, ['prepare', 'work', 'rest', 'transition']);
           integer(phase.durationMs, joined && phase.kind === 'transition' ? 0 : 1);
           if (phase.kind === 'work') id(phase.exerciseId);
           else if (phase.exerciseId !== undefined) id(phase.exerciseId);
           if (phase.weightKg !== undefined) number(phase.weightKg);
+          if (phase.restMs !== undefined) integer(phase.restMs);
+          if (joined && phase.kind !== 'work' && (phase.restMs !== undefined || phase.weightKg !== undefined)) fail('параметры работы');
           for (const key of ['round', 'circle']) if (phase[key] !== undefined) integer(phase[key], 1);
         }, phase => phase.id);
         const phases = new Map(run.phases.map(phase => [phase.id, phase]));
@@ -207,7 +209,7 @@
       integer(phase.round, 1);
       if (phase.exerciseIndex >= 1000 || phase.round > 1000) fail('план интервалов');
       const previous = run.phases[index - 1], following = run.phases[index + 1];
-      if (phase.kind === 'transition' && (phase.durationMs !== 0 || !['work', 'rest'].includes(previous.kind) ||
+      if (phase.kind === 'transition' && (!['work', 'rest'].includes(previous.kind) ||
           previous.exerciseIndex === phase.exerciseIndex || following?.kind !== 'work' || !sameTarget(following, phase))) {
         fail('смена упражнения');
       }
@@ -215,7 +217,12 @@
           !['work', 'transition'].includes(following?.kind))) fail('отдых');
       if (phase.kind === 'work' && ['work', 'rest'].includes(previous.kind) &&
           previous.exerciseIndex !== phase.exerciseIndex) fail('смена упражнения');
-      if (phase.kind === 'work') workCount++;
+      if (phase.kind === 'work') {
+        if (phase.restMs !== undefined && following && phase.restMs !== (following.kind === 'rest' ? following.durationMs : 0)) {
+          fail('плановый отдых');
+        }
+        workCount++;
+      }
     }
     if (workCount === 0 || workCount > 1000 || run.phases.length > 3000 ||
         run.phases.at(-1)?.kind !== 'work') fail('план интервалов');
@@ -224,7 +231,7 @@
       const phase = run.phases[index];
       if (result.phaseId !== phase?.id ||
           (result.status === 'completed') !== (result.durationMs === phase.durationMs) ||
-          phase.kind === 'transition' && result.status !== 'completed') fail('подтверждение фазы');
+          phase.durationMs === 0 && result.status !== 'completed') fail('подтверждение фазы');
       elapsed += result.durationMs;
     }
     const next = run.phases[run.results.length];
@@ -232,7 +239,7 @@
       if (run.openElapsedMs !== undefined || !run.results.length) fail('завершённая серия');
     } else {
       if (!next || run.phaseId !== next.id || run.checkpointAt === undefined ||
-          next.kind === 'transition' && run.openElapsedMs !== undefined ||
+          next.durationMs === 0 && run.openElapsedMs !== undefined ||
           (run.status === 'running' || run.status === 'recoveryRequired' || run.results.length === 0) &&
           run.openElapsedMs === undefined) fail('открытая фаза');
       if (run.openElapsedMs !== undefined) {

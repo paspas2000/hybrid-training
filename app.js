@@ -390,11 +390,11 @@ async function commitTimer(change){
   }
  }
 }
-function refreshTimerCheckpoint(save=false,sample=timerSample()){
+function refreshTimerCheckpoint(save=false,sample=timerSample(),foreground=!document.hidden){
  if(!ready||busy||!workoutTimer||runningPageSuspended||backgroundClock)return;
  const workout=activeDraft(),view=timerSession.project(workoutTimer,sample);
  const persist=save&&view&&workoutTimer.elapsedMs+view.elapsedMs!==workout.lifecycle.elapsedMs;
- const change=timerSession.checkpoint(workout,workoutTimer,sample,persist);
+ const change=timerSession.checkpoint(workout,workoutTimer,sample,persist,foreground);
  if(change.workout!==workout)return commitTimer(change).catch(storageError);
  workoutTimer=change.runtime;
 }
@@ -438,7 +438,7 @@ function resumeBlockClock(){
  backgroundClock=null;
  resumeClockPending=false;
  if(sample){
-  refreshTimerCheckpoint(true,sample);
+  refreshTimerCheckpoint(true,sample,false);
   syncIntervalTick();
  }
  return true;
@@ -1110,7 +1110,7 @@ function renderCompactEntry(){
  heading.hidden=!entries.length||preparing;
  select.disabled=!entries.length;
  fail.hidden=score.hidden=groupFields.hidden=undo.hidden=true;
- if(!entries.length||preparing){renderWorkoutPrevious(null);syncEntryViewport();return}
+ if(!entries.length||preparing){renderWorkoutPrevious(null);syncVisualViewport();return}
  const entry=selectedWorkspaceEntry(entries,state);
  const {exercise,group}=entry;
  select.replaceChildren(...entries.map((item,index)=>{
@@ -1151,7 +1151,7 @@ function renderCompactEntry(){
  if(recorded){
   fields.replaceChildren();
   form.onsubmit=event=>event.preventDefault();
-  syncEntryViewport();
+  syncVisualViewport();
   return;
  }
  const key=JSON.stringify([exercise.id,group?.id,round,existing?.id]);
@@ -1309,19 +1309,20 @@ function renderCompactEntry(){
   if(def.bodyweight&&!record.bodyweightMode)record.bodyweightMode='self';
   commit(record,repeat);
  };
- syncEntryViewport();
+ syncVisualViewport();
 }
 
-function syncEntryViewport(){
+function syncVisualViewport(){
  const form=$('#compact-entry'),viewport=window.visualViewport;
  const visible=!form.hidden&&!$('#today-view').hidden&&!$('#block-workspace').hidden;
  const fixed=visible&&!form.hasAttribute('data-attempts');
  const focused=document.activeElement;
+ const layoutHeight=document.documentElement.clientHeight;
+ const inset=viewport&&viewport.scale===1?Math.max(0,layoutHeight-viewport.height-viewport.offsetTop):0;
  const typing=visible&&focused?.matches('#today-view input,#today-view textarea');
- const inset=typing&&viewport&&viewport.scale===1?Math.max(0,window.innerHeight-viewport.height-viewport.offsetTop):0;
- const inlineKeyboard=inset>0&&!form.contains(focused);
- if(inset)form.dataset.keyboard=inlineKeyboard?'inline':'entry';else delete form.dataset.keyboard;
- document.documentElement.style.setProperty('--entry-keyboard-inset',inset+'px');
+ const inlineKeyboard=inset>0&&typing&&!form.contains(focused);
+ if(inlineKeyboard)form.dataset.keyboard='inline';else delete form.dataset.keyboard;
+ document.documentElement.style.setProperty('--visual-bottom-inset',inset+'px');
  document.documentElement.style.setProperty('--entry-viewport-height',(viewport?.height||window.innerHeight)+'px');
  document.documentElement.style.setProperty('--entry-height',fixed&&!inlineKeyboard?Math.ceil(form.getBoundingClientRect().height)+'px':'0px');
 }
@@ -1728,7 +1729,7 @@ async function cancelWorkoutEdit(){
  setBusy(true);
  try{await enqueue(()=>db.editing(null));draft=editingOriginalDraft??model.empty();editingWorkoutId=undefined;editingOriginalDraft=undefined;editingBase=undefined;renderToday();storageOK();toast('Изменения в истории отменены.')}catch(error){storageError(error)}finally{setBusy(false)}
 }
-function switchView(name){document.querySelectorAll('.view').forEach(e=>e.hidden=e.id!==name+'-view');document.querySelectorAll('[data-view]').forEach(b=>{const active=b.dataset.view===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});syncWeekly();if(name==='plan'||name==='data')weeklyView.render();if(name==='history')historyView.render();if(name==='stats')statsView.render();if(name==='data'){renderTemplates();renderLibrarySettings()};updateTrainingDock();syncEntryViewport();window.scrollTo(0,0)}
+function switchView(name){document.querySelectorAll('.view').forEach(e=>e.hidden=e.id!==name+'-view');document.querySelectorAll('[data-view]').forEach(b=>{const active=b.dataset.view===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});syncWeekly();if(name==='plan'||name==='data')weeklyView.render();if(name==='history')historyView.render();if(name==='stats')statsView.render();if(name==='data'){renderTemplates();renderLibrarySettings()};updateTrainingDock();syncVisualViewport();window.scrollTo(0,0)}
 
 async function finish(){
  if(!ready||busy||compactEntries.get(draft)?.saving||(!count(draft)&&!(draft.groups||[]).length&&!Hybrid.timing.has(draft)))return;
@@ -1927,7 +1928,7 @@ async function applyStorageUpgrade() {
    storageError(error);
   } else if (!db.version()&&!writeBlocked) {
    try {
-    await db.open({protocol:6});
+    await db.open({protocol:7});
     const data=await db.read();
     if(!adoptLoadedState(data))return;
    } catch(openError) { storageError(openError); }
@@ -2099,13 +2100,14 @@ window.addEventListener('pageshow',()=>{
  updateTimerDisplay();
 });
 
-new ResizeObserver(syncEntryViewport).observe($('#compact-entry'));
-window.visualViewport?.addEventListener('resize',syncEntryViewport);
-window.visualViewport?.addEventListener('scroll',syncEntryViewport);
-document.addEventListener('focusin',syncEntryViewport);
-document.addEventListener('focusout',()=>requestAnimationFrame(syncEntryViewport));
+new ResizeObserver(syncVisualViewport).observe($('#compact-entry'));
+window.addEventListener('resize',syncVisualViewport);
+window.visualViewport?.addEventListener('resize',syncVisualViewport);
+window.visualViewport?.addEventListener('scroll',syncVisualViewport);
+document.addEventListener('focusin',syncVisualViewport);
+document.addEventListener('focusout',()=>requestAnimationFrame(syncVisualViewport));
 
-setBusy(true);renderToday();db.open({protocol:6}).then(async()=>{let data=await db.read();const older=[...data.history,data.draft].filter(w=>w&&![2,3].includes(w.schemaVersion));
+setBusy(true);renderToday();db.open({protocol:7}).then(async()=>{let data=await db.read();const older=[...data.history,data.draft].filter(w=>w&&![2,3].includes(w.schemaVersion));
 if(older.length){
  if(!editableSnapshot(data))return;
  if(db.version()!==2||older.some(w=>w.schemaVersion!==undefined&&w.schemaVersion!==1))throw Error('Версия записи не поддерживается.');

@@ -3,15 +3,20 @@
   const { fields, id, time, list } = Hybrid.storageModel;
   const settingsKeys = ['draft', 'backup', 'editing', 'catalog', 'templates', 'legacySnapshot', 'plans', 'references', 'preferences'];
   const maxBytes = 50 * 1024 * 1024;
-  const workoutProtocol = workout => workout?.runningVersion !== undefined ? 5 : workout?.intervalVersion !== undefined ? 4 : 0;
+  const protocols = [4, 5, 6, 7];
+  const hasItems = (items, predicate) => Array.isArray(items) && items.some(predicate);
+  const workoutProtocol = workout => {
+    if (workout?.intervalVersion === 1 && hasItems(workout.intervalRuns, run => hasItems(run?.phases, phase =>
+      phase?.restMs !== undefined || phase?.weightKg !== undefined || phase?.kind === 'transition' && phase.durationMs > 0))) return 7;
+    return workout?.runningVersion !== undefined ? 5 : workout?.intervalVersion !== undefined ? 4 : 0;
+  };
   const listProtocol = (list, getWorkout = item => item) => Array.isArray(list)
     ? list.reduce((version, item) => Math.max(version, workoutProtocol(getWorkout(item))), 0) : 0;
-  const hasItems = (items, predicate) => Array.isArray(items) && items.some(predicate);
   const planProtocol = settings => hasItems(settings?.plans, plan =>
     hasItems(plan?.revisions, revision => hasItems(revision?.goals, goal => goal?.block !== undefined))) ? 6 : 0;
   const settingsProtocol = settings => Math.max(planProtocol(settings), workoutProtocol(settings?.draft), workoutProtocol(settings?.editing?.base),
     workoutProtocol(settings?.editing?.workout), listProtocol(settings?.templates, item => item?.workout));
-  const archiveProtocol = value => Math.max([4, 5, 6].includes(value?.storageVersion) ? value.storageVersion : 0,
+  const archiveProtocol = value => Math.max(protocols.includes(value?.storageVersion) ? value.storageVersion : 0,
     listProtocol(value?.history), settingsProtocol(value?.settings), settingsProtocol(value));
   const requiredProtocol = value => Array.isArray(value?.conflicts)
     ? value.conflicts.reduce((version, copy) => Math.max(version, archiveProtocol(copy?.value)), archiveProtocol(value))
@@ -19,7 +24,7 @@
   const protocolError = version => new Error('Для снимка требуется протокол хранилища v' + version + '.');
 
   function checkArchiveProtocol(archive) {
-    if (archive?.storageVersion !== undefined && ![4, 5, 6].includes(archive.storageVersion)) throw protocolError(archive.storageVersion);
+    if (archive?.storageVersion !== undefined && !protocols.includes(archive.storageVersion)) throw protocolError(archive.storageVersion);
     const protocol = requiredProtocol(archive);
     if (protocol && (archive?.storageVersion !== protocol || archive?.schemaVersion !== 9 ||
         archive.kind !== 'conflict' || !Array.isArray(archive.conflicts) || archive.conflicts.length)) {
@@ -58,7 +63,7 @@
         value.kind !== (isConflict ? 'conflict' : 'full')) {
       throw new Error(isConflict ? 'Нужна конфликтная копия «Гибрид» версии 9.' : 'Нужен полный снимок «Гибрид» версии 9.');
     }
-    if (value.storageVersion !== undefined && ![4, 5, 6].includes(value.storageVersion)) throw protocolError(value.storageVersion);
+    if (value.storageVersion !== undefined && !protocols.includes(value.storageVersion)) throw protocolError(value.storageVersion);
     const protocol = requiredProtocol(value);
     if (protocol && value.storageVersion !== protocol) throw protocolError(protocol);
     if (isConflict && (!Array.isArray(value.conflicts) || value.conflicts.length)) {

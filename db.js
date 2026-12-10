@@ -78,8 +78,8 @@
         if (old !== 0) throw new Error('База возникла в другой вкладке. Открой приложение снова.');
         createStores(db);
       });
-      const supported = protocol === 6 ? [2, 3, 4, 5, 6] : protocol === 5 ? [2, 3, 4, 5] : protocol === 4 ? [2, 3, 4] : [2, 3];
-      if (!opened || !supported.includes(opened.version) || recovery && opened.version < 3) {
+      const latest = [4, 5, 6, 7].includes(protocol) ? protocol : 3;
+      if (!opened || opened.version < (recovery ? 3 : 2) || opened.version > latest) {
         opened?.close();
         throw new Error('Эта версия хранилища не поддерживается. Для базы v1 сначала открой совместимую версию v2.');
       }
@@ -145,12 +145,12 @@
     if (recoveryMode) return deniedInRecovery();
     return withOpen(async () => {
       await writes;
-      if (![4, 5, 6].includes(protocol)) throw protocolError(protocol);
+      if (![4, 5, 6, 7].includes(protocol)) throw protocolError(protocol);
       if (connection?.version >= protocol) {
         if (commitUpgrade) throw protocolUpgradeConflict();
         return;
       }
-      if (![3, 4, 5].includes(connection?.version) || !validRevision(revision)) throw protocolError(protocol);
+      if (![3, 4, 5, 6].includes(connection?.version) || !validRevision(revision)) throw protocolError(protocol);
       const previous = connection;
       const previousVersion = previous.version;
       const expected = revision;

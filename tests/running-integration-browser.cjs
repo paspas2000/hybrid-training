@@ -68,9 +68,15 @@ async function main() {
     await controlled(page);
     await page.evaluate(async () => {
       const plan = { mode: 'sequential', exercises: [{ exerciseId: 'burpee', workMs: 1000, restMs: 0, rounds: 1 }] };
-      await Hybrid.intervals.command(Hybrid.intervals.read().token, 'start', plan);
-      await Hybrid.intervals.command(Hybrid.intervals.read().token, 'finish');
+      const sample = { mono: 0, wall: Date.now() };
+      const start = Hybrid.timerSession.intervalCommand(Hybrid.model.empty(), null, 'start', sample, () => 'legacy-e', plan);
+      const finish = Hybrid.timerSession.intervalCommand(start.workout, start.runtime, 'finish', sample);
+      for (const phase of finish.workout.intervalRuns[0].phases) delete phase.restMs;
+      await Hybrid.db.enableProtocol(4);
+      await Hybrid.db.draft(Hybrid.timerSession.resolve(Hybrid.timerSession.recoveredDraft(finish.workout), 0, sample));
     });
+    await page.reload();
+    await ready(page);
     const baselineE = (await read(page)).draft.intervalRuns;
     assert.equal(await page.evaluate(() => Hybrid.db.version()), 4);
     const old = await ctx.newPage();
