@@ -244,7 +244,7 @@ window.Hybrid = {
     secondaryQualities: h.exerciseQualities[rotationalSwing].secondary
   });
   h.recording.equipment.trapBar = 'Трэп-гриф';
-  addExercise('trap-bar-farmer-carry', 'Фермерская прогулка с трэп-грифом', 'capacity', 'farmer',
+  addExercise('trap-bar-farmer-carry', 'Фермерская прогулка', 'capacity', 'farmer',
     h.recording.create('carry', {equipment:'trapBar'}));
   addExercise('interval-run', 'Высокоинтенсивный интервальный бег', 'anaerobic', 'run',
     h.recording.create('cardio', {distance:false, equipment:'bodyweight'}));
@@ -333,7 +333,7 @@ window.Hybrid = {
     {...h.sections.find(section => section.id === 'skill'), number: 'A', title: 'Мощность'},
     {id: 'lower', number: 'B', title: 'Сила ног', subtitle: 'Фронтальный присед и тяга трэп-грифа.', exercises: lowerExercises},
     {id: 'upper', number: 'C', title: 'Сила верха', subtitle: 'Жим лёжа, подтягивания и тяга в наклоне.', exercises: upperExercises},
-    {...capacity, number: 'D', title: 'Прикладная сила', subtitle: 'Фермерская прогулка с трэп-грифом.'},
+    {...capacity, number: 'D', title: 'Прикладная сила', subtitle: 'Фермерская прогулка.'},
     {...anaerobic, number: 'E', title: 'Работоспособность', subtitle: 'Интенсивный бег и восстановление.'},
     {...h.sections.find(section => section.id === 'endurance'), number: 'F', title: 'Выносливость', subtitle: 'Продолжительный спокойный бег.'}
   ];

@@ -1,6 +1,6 @@
 'use strict';
 // Increase VERSION whenever any app-shell file changes.
-const VERSION = 'v6.1.53';
+const VERSION = 'v6.1.54';
 const STORAGE_PROTOCOLS = [4, 5, 6, 7, 8];
 const PREFIX = 'hybrid-training:' + self.registration.scope + ':';
 const RECOVERY = self.location.pathname.endsWith('/recovery-service-worker.js');
