@@ -29,7 +29,7 @@
    // The existing volume calculation is comparable only for a known total weight.
    if(records.some(record=>has(record,'weightKg')&&has(record,'reps')&&record._basis!=='total'))delete metrics.volume;
    if(id==='burpee'){const reps=records.filter(r=>has(r,'reps')).map(r=>Number(r.reps));if(reps.length){metrics.repsMax=reps.reduce((max,value)=>Math.max(max,value),-Infinity);metrics.repsMin=reps.reduce((min,value)=>Math.min(min,value),Infinity);allowed.push('repsMax','repsMin')}}
-   if(id==='farmer'){
+   if(id==='farmer'||id==='trap-bar-farmer-carry'){
     const valid=records.filter(r=>has(r,'weightKg')&&has(r,'distanceM'));
     const totalWeight=r=>{if(r._basis==='total')return Number(r.weightKg);const m=/^implement:(\d+):/.exec(r._basis);return m?Number(r.weightKg)*Number(m[1]):null};
     if(valid.length&&valid.every(r=>totalWeight(r)!==null)){metrics.carryVolume=valid.reduce((sum,r)=>sum+totalWeight(r)*Number(r.distanceM)*h.model.setCount(r),0);allowed.push('carryVolume')}
@@ -41,7 +41,7 @@
     seconds:timedRuns.reduce((sum,r)=>sum+Number(r.durationSec)*h.model.setCount(r),0),
     meters:timedRuns.reduce((sum,r)=>sum+Number(r.distanceM)*h.model.setCount(r),0)
    }:null;
-   const carry=id==='farmer'||id==='suitcase-carry'?bestCarry(records):null;
+   const carry=id==='farmer'||id==='trap-bar-farmer-carry'||id==='suitcase-carry'?bestCarry(records):null;
    return {date,set,run,carry, metrics: Object.fromEntries(Object.entries(metrics).filter(([key]) => allowed.includes(key)))};
   });
  }
@@ -104,13 +104,19 @@
    const daysAgo = (today-Date.parse(workout.date+'T00:00:00Z'))/dayMs;
    const seen = seenByWorkout.get(workout.id) || new Set();
    seenByWorkout.set(workout.id,seen);
-   for(const section of workout.sections)for(const {exerciseId,name,records} of section.exercises){
-    if(seen.has(exerciseId)||!records.some(h.model.isActual))continue;
+   function register(exerciseId,name){
+    if(seen.has(exerciseId))return;
     seen.add(exerciseId);
     const item = result.get(exerciseId) || {name,lastDate:workout.date,daysAgo,count28:0};
     if(daysAgo<item.daysAgo)Object.assign(item,{name,lastDate:workout.date,daysAgo});
     if(daysAgo<28)item.count28++;
     result.set(exerciseId,item);
+   }
+   for(const section of workout.sections)for(const {exerciseId,name,records} of section.exercises){
+    if(records.some(h.model.isActual))register(exerciseId,name);
+   }
+   if(workout.intervalRuns?.length && h.historyFacts.historyFacts(workout).intervals.length){
+    register('interval-run',h.exerciseProfiles['interval-run'].name);
    }
   }
   return result;

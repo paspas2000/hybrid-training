@@ -17,20 +17,25 @@ const add=async(id,query)=>{
  await page.locator('#exercise-search').fill(query);
  await page.locator('[data-exercise-id="'+id+'"] .exercise-option').first().click();
 };
+// Open a draft created before the catalogue change.
+await page.evaluate(async()=>{
+ const draft=Hybrid.model.empty(),id='kb-rotational-swing';
+ draft.sections.find(s=>s.id==='anaerobic').exercises.push({id:'swing',exerciseId:id,name:Hybrid.exerciseProfiles[id].name,
+  note:'',recording:Hybrid.recording.defaults[id],records:[{id:'set-swing',weightKg:12,reps:10,sets:3,weightBasis:'perImplement'}]});
+ await Hybrid.db.draft(draft);
+});
+await page.reload();await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);
 assert.deepEqual(await page.locator('.block-tile').evaluateAll(elements=>elements.map(element=>element.dataset.section)),['skill','lower','upper','capacity','anaerobic','endurance']);
 await page.screenshot({path:'/tmp/hybrid-six-home.png',fullPage:true});
 await open('lower');await page.locator('#add-exercise').click();
-const additional=page.locator('[data-catalog-group=lower-extra]');
-assert.equal(await additional.getAttribute('open'),null);
-await additional.locator('summary').click();
-assert(await additional.locator('[data-exercise-id=zercher-squat]').isVisible());
+assert.equal(await page.locator('[data-catalog-group=lower-extra]').count(),0);
 await page.locator('#close-picker').click();
-await open('upper');await add('lu-raise','Lu Raises');
+await open('upper');await add('row','Тяга в наклоне');
 await page.locator('#timer-toggle').click();
 await page.locator('#compact-entry').waitFor();
-assert((await page.locator('.log-table').innerText()).includes('Вес одного блина, кг'));
+assert((await page.locator('.log-table').innerText()).includes('Вес штанги, кг'));
 await page.locator('.exercise-title .exercise-settings > summary').click();
-await page.locator('.exercise').getByRole('button',{name:'Убрать Подъём блинов через стороны (Lu Raises)',exact:true}).click();
+await page.locator('.exercise').getByRole('button',{name:'Убрать Тяга в наклоне',exact:true}).click();
 const output=process.env.HYBRID_SCREENSHOT_DIR||'/tmp';
 fs.mkdirSync(output,{recursive:true});
 const screenshot=async name=>{
@@ -43,23 +48,9 @@ await page.locator('#exercise-search').fill('вращательный мах');
 assert.equal(await page.locator('[data-exercise-id=kb-rotational-swing]').count(),0);
 await page.locator('#close-picker').click();
 await open('anaerobic');
-await page.locator('#add-exercise').click();
-const extra=page.locator('[data-catalog-group=repeated-extra]');
-assert.equal(await extra.getAttribute('open'),null);
-await extra.locator('summary').click();
-await extra.locator('[data-exercise-id=kb-rotational-swing] .exercise-option').click();
-const swing=page.locator('.exercise');
-assert.equal(await swing.locator('input').count(),0);
-assert.deepEqual(await page.locator('#compact-fields input').evaluateAll(fields=>fields.map(field=>field.dataset.field)),['weightKg','reps','sets']);
-assert.equal(await page.locator('#compact-fields [data-field=reps]').inputValue(),'');
-assert.match(await page.locator('#compact-fields label').first().innerText(),/Вес одной гири, кг/);
-for(const [field,value] of Object.entries({weightKg:'12',reps:'10',sets:'3'})){
- await page.locator('#compact-fields [data-field='+field+']').fill(value);
-}
-await screenshot('entry');
-await page.locator('#compact-save').click();
-assert.equal(await swing.locator('.record-row').count(),1);
-assert.deepEqual(await swing.locator('.record-row td').allTextContents(),['12','10','3']);
+assert(await page.locator('#add-exercise').isHidden());
+assert.equal(await page.locator('#interval-exercises select').inputValue(),'interval-run');
+assert(await page.locator('#interval-exercises [data-load]').isHidden());
 await screenshot('block-e');
 await open('skill');
 await add('barbell-snatch','Рывок штанги');
@@ -82,9 +73,7 @@ const attempts=await page.evaluate(async()=> (await Hybrid.db.read()).draft.sect
  ?.exercises.find(exercise=>exercise.exerciseId==='barbell-snatch')?.records.map(record=>
    [Number(record.weightKg),Number(record.reps)]));
 assert.deepEqual(attempts,[[65,1],[95,0]]);
-await open('anaerobic');await add('burpee','Бёрпи');
-assert.equal(await page.locator('#compact-fields input').count(),2);
-await writeResult(page,{reps:10,durationSec:'0:30'});
+await open('anaerobic');assert(await page.locator('#interval-setup').isVisible());
 await page.locator('#finish').click();await page.waitForFunction(()=>!document.querySelector('#history-view').hidden);
 await page.locator('[data-view=stats]').click();
 await openDetails(page,'#stats-week-details');
@@ -123,7 +112,7 @@ await page.locator('[data-view=stats]').click();
 assert.match(await rotation.locator('summary').innerText(),/Есть записи/);
 const exercise=page.locator('#stats-exercise');
 await page.locator('[data-lab-block=skill]').click();
-assert.equal(await exercise.locator('option[value=kb-rotational-swing]').count(),0);
+assert.equal(await exercise.locator('option[value=kb-rotational-swing]').count(),1);
 await openDetails(page,'.chart-settings');
 const overview=page.locator('#progress-block-overview');
 await overview.locator(':scope > summary').click();
@@ -133,7 +122,7 @@ assert.match(await historicalSwing.innerText(),/10 кг/);
 await overview.locator(':scope > summary').click();
 await page.locator('[data-lab-block=anaerobic]').click();
 await exercise.selectOption('kb-rotational-swing');
-assert.equal(await exercise.locator('option:checked').innerText(),'Вращательный мах гирей двумя руками');
+assert.match(await exercise.locator('option:checked').innerText(),/архив/);
 await page.locator('#stats-metric').selectOption('weight');
 assert.match(await page.locator('#stats-graph .chart-readout').innerText(),/12 кг/);
 assert.equal(await page.locator('#stats-graph circle').count(),1);
@@ -172,5 +161,5 @@ assert.equal(currentSwing.records[0].sets,3);
 assert.equal(backup.history.find(workout=>workout.id!=='old-four').sections[0].exercises[0].records[1].reps,0);
 assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 assert.equal(errors.length,0,errors.join('\n'));
-console.log('PASS: six-block UI, main/additional catalogue, Lu Raises, zero-rep failure saved, success/failure ratio and two-line chart, successful max, legacy strength preserved/excluded and editable, export v8.');
+console.log('PASS: six-block UI, active catalogue, legacy swing, zero-rep failure saved, success/failure ratio and two-line chart, successful max, legacy strength preserved/excluded and editable, export v9.');
 }finally{if(browser)await browser.close();server.close()}})().catch(error=>{console.error(error);process.exitCode=1});

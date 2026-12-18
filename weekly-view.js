@@ -108,7 +108,7 @@
           const modes = new Set(id === 'run' ? ['treadmill', 'journal:'] : ['journal:']);
           for (const variant of Hybrid.defaultVariants[id] ?? []) modes.add('journal:' + variant);
           for (const workout of read().history) for (const fact of Hybrid.historyFacts.trainingFacts(workout)) {
-            if (fact.exerciseId === id && fact.block === block && fact.mode) modes.add(fact.mode);
+            if (fact.exerciseId === id && fact.block === block && fact.mode && fact.mode !== 'journal:Интервалы') modes.add(fact.mode);
           }
           if (saved.mode) modes.add(saved.mode);
           for (const item of modes) mode.add(new Option(modeName(item), item));
@@ -118,17 +118,19 @@
         } else if (block === 'anaerobic') {
           const work = numeric('work', intensity.workMs == null ? '' : intensity.workMs / 1000, 0.001);
           const rest = numeric('rest', intensity.restMs == null ? '' : intensity.restMs / 1000);
+          work.required = rest.required = exercise.value === 'interval-run';
           Object.assign(row.goal, { work, rest });
           fields.append(labelled('Работа, с', work), labelled('Отдых, с', rest));
         } else if (block) {
-          const profile = Hybrid.recording.resolve({ ...entry, id: exercise.value });
+          const trapBar = exercise.value === 'trap-bar-deadlift' || exercise.value === 'trap-bar-farmer-carry';
+          const profile = Hybrid.recording.resolve(trapBar ? {id:exercise.value} : { ...entry, id: exercise.value });
           if (block !== 'capacity' && !['added', 'implement', 'total'].includes(profile.weight) && !intensity.basis) return;
-          const basis = intensity.basis ?? (block === 'capacity' ? 'implement' :
+          const basis = intensity.basis ?? (
             Hybrid.bodyweightIds.includes(exercise.value) || profile.weight === 'added' ? 'added' :
               profile.weight === 'implement' ? 'implement' : 'total');
           const weight = numeric('weight', intensity.weightKg);
           Object.assign(row.goal, { basis, weight });
-          fields.append(labelled(basis === 'implement' ? 'Вес одного снаряда, кг' :
+          fields.append(labelled(trapBar && basis === 'total' ? 'Общий вес, кг' : basis === 'implement' ? 'Вес одного снаряда, кг' :
             basis === 'added' ? 'Доп. вес, кг (0 — свой вес)' : 'Вес, кг', weight));
         }
       }
@@ -445,7 +447,9 @@
         const def = lookup.get(goal.exerciseId);
         if (goal.block ? goal.block !== block : !goal.blocks.includes(block) && def?.sectionId !== block) continue;
         const text = (def?.name ?? goal.exerciseId) + ' · ' + metrics[goal.metric].toLocaleLowerCase('ru') +
-          ' · ' + counts(goal, goal.metric);
+          (goal.exerciseId === 'interval-run' && goal.onTarget
+            ? ' · ' + intensityText(goal) + ' · по протоколу ' + counts(goal.onTarget, goal.metric)
+            : ' · ' + counts(goal, goal.metric));
         hintBody.append(el('p', text));
       }
     }

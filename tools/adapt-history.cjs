@@ -78,13 +78,13 @@ function droppedFields(before, after, at, report) {
 
 function adaptHistory(text) {
   const context = loadModel();
-  const { model, fullBackup, activeExerciseIds, recording } = context.Hybrid;
+  const { model, fullBackup, exerciseProfiles, recording } = context.Hybrid;
   if (Buffer.byteLength(text) > fullBackup.maxBytes) throw Error('Input exceeds 50 MB.');
   context.sourceText = text;
   const source = vm.runInContext('JSON.parse(sourceText)', context);
   fullBackup.fingerprint(source); // Bound nesting, reject dangerous keys and non-finite numbers.
   validateEnvelope(source);
-  const supported = new Set(activeExerciseIds);
+  const supported = new Set(Object.keys(exerciseProfiles));
   const report = {
     sourceVersion: source.schemaVersion,
     sourceWorkouts: source.history.length, transferredWorkouts: 0, excludedWorkouts: 0,

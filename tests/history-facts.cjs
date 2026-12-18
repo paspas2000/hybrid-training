@@ -102,10 +102,7 @@ assert.equal(blockForExercise(custom.exerciseId), 'upper');
 assert.equal(personalSectionFor(custom.exerciseId, 'endurance'), 'endurance');
 assert.equal(personalSectionFor(custom.exerciseId), 'strength');
 assert.equal(catalogGroupsForExercise(custom.exerciseId).length, 0);
-const [swingGroup] = catalogGroupsForExercise(swing.exerciseId);
-assert.equal(swingGroup.sectionId, 'anaerobic');
-assert.equal(swingGroup.additional, true);
-assert.equal(swingGroup.id, 'repeated-extra');
+assert.equal(catalogGroupsForExercise(swing.exerciseId).length,0);
 assert.equal(blockForExercise(swing.exerciseId), 'anaerobic');
 
 const profiles = coach.profiles([{

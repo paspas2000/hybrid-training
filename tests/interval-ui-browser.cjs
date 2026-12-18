@@ -90,19 +90,26 @@ async function main() {
     await target('mode').selectOption('circular');
     await target('rounds').fill('2');
     await target('transition').fill('3');
-    await row(0).locator('select').selectOption('kb-rotational-swing');
+    assert.equal(await row(0).locator('select').inputValue(),'interval-run');
     const loadField = row(0).locator('[data-load] input');
     assert.equal(await loadField.inputValue(), '');
-    await loadField.fill('15.5');
+    assert(await loadField.isHidden());
     await row(0).locator('[data-field=work] input').fill('4');
     await row(0).locator('[data-field=rest] input').fill('2');
     await target('add').click();
-    await row(1).locator('select').selectOption('burpee');
+    assert.equal(await row(1).locator('select').inputValue(),'interval-run');
     assert.equal(await row(1).locator('[data-load] input').isHidden(), true);
     await row(1).locator('[data-field=work] input').fill('4');
     await row(1).locator('[data-field=rest] input').fill('1');
     await shot('00-setup');
-    await target('start').click();
+    await target('sound').uncheck();
+    await target('sound').check();
+    // Replay a series from the old catalogue to test saved measurements and recovery.
+    assert(await page.evaluate(()=>Hybrid.intervals.command(Hybrid.intervals.read().token,'start',{
+      mode:'circular',rounds:2,transitionMs:3000,exercises:[
+        {exerciseId:'kb-rotational-swing',workMs:4000,restMs:2000,weightKg:15.5},
+        {exerciseId:'burpee',workMs:4000,restMs:1000}
+      ]})));
     await waitPhase('Подготовка');
     const initialWork = (await db()).draft.intervalRuns[0].phases.filter(phase => phase.kind === 'work');
     assert.deepEqual(initialWork.map(phase => phase.weightKg), [15.5, undefined, 15.5, undefined]);
@@ -260,7 +267,7 @@ async function main() {
     assert.equal(await loadField.inputValue(), '');
     assert.equal(await target('mode').inputValue(), 'circular');
     assert.equal(await target('rounds').inputValue(), '2');
-    assert.equal(await row(1).locator('select').inputValue(), 'burpee');
+    assert.equal(await row(1).locator('select').inputValue(), 'interval-run');
     await target('mode').selectOption('sequential');
     await row(0).locator('[data-field=rounds] input').fill('2');
     await row(1).locator('[data-field=rounds] input').fill('1');
@@ -275,7 +282,7 @@ async function main() {
     assert.equal(await text('time'), '00:05');
     const second = (await db()).draft.intervalRuns.at(-1);
     assert.deepEqual(second.phases.filter(phase => phase.kind === 'work').map(phase => [phase.exerciseId, phase.round]),
-      [['kb-rotational-swing', 1], ['kb-rotational-swing', 2], ['burpee', 1]]);
+      [['interval-run', 1], ['interval-run', 2], ['interval-run', 1]]);
     assert.deepEqual(second.phases.filter(phase => phase.kind === 'rest').map(phase => phase.durationMs), [2000, 2000]);
     assert.equal(second.phases.find(phase => phase.kind === 'transition').durationMs, 3000);
     const muted = await tones();
@@ -309,6 +316,8 @@ async function main() {
     await advance(4050);
     await waitPhase('Серия завершена');
     assert.equal(await text('work-total'), '12 с');
+    assert.equal(await text('progress-label'),'Завершено раундов · 3 / 3');
+    assert.equal(await page.locator('#exercise-total').textContent(),'2 упражнения');
     assert.equal(await text('rest-total'), '4 с');
     assert.equal(await text('transition-total'), '3 с');
     assert.deepEqual((await tones()).slice(-3), [523, 659, 784]);
@@ -320,21 +329,23 @@ async function main() {
     await page.locator('#history-view').waitFor();
     const savedHistory = (await db()).history[0];
     assert.equal(savedHistory.intervalRuns.length, 2);
+    assert.match(await page.locator('.history-content').textContent(),/активное время 8 с · завершено раундов 2/);
+    assert.equal(await page.evaluate(async()=>Hybrid.simpleStats.frequency((await Hybrid.db.read()).history).get('interval-run').count28),1);
     const openEdit = async () => {
       const card=page.locator('.history-card');
       if(await card.getAttribute('open')===null)await card.locator('summary').first().click();
       await page.locator('#history-view').getByRole('button',{name:'Редактировать',exact:true}).click();
       await page.locator('#interval-edit').waitFor();
-      assert.equal(await page.locator('#interval-edit summary').filter({hasText:'Бёрпи'}).count(),2);
-      const swings = page.locator('#interval-edit details').filter({hasText:'Вращательный мах'});
-      assert.equal(await swings.count(),2);
-      await swings.nth(1).locator('summary').click();
-      const interval = swings.nth(1).locator('fieldset').first();
+      assert.equal(await page.locator('#interval-edit summary').filter({hasText:'Бёрпи'}).count(),1);
+      const runs=page.locator('#interval-edit details').filter({hasText:'интервальный бег'});
+      assert.equal(await runs.count(),2);
+      await runs.first().locator('summary').click();
+      const interval=runs.first().locator('fieldset').first();
       return key => interval.locator('[data-interval-edit='+key+']');
     };
     let edit = await openEdit();
-    await edit('weight').fill('18.5');
-    await edit('reps').fill('8');
+    assert.equal(await edit('weight').count(),0);
+    assert.equal(await edit('reps').count(),0);
     await edit('durationMs').fill('3');
     await edit('durationMs').blur();
     await edit('status').selectOption('interrupted');
@@ -352,9 +363,8 @@ async function main() {
     assert.deepEqual(override,{durationMs:3000,status:'interrupted'});
     const records = workout => workout.sections.find(section=>section.id==='anaerobic').exercises
       .flatMap(exercise=>exercise.records).filter(record=>record.id.startsWith('interval:'+corrected.intervalRuns[1].id+':1:'));
-    assert.equal(records(corrected).length,1);
-    assert.equal(records(corrected)[0].reps,8);
-    assert.equal(corrected.intervalRuns[1].phases[1].weightKg,18.5);
+    assert.equal(records(corrected).length,0);
+    assert.equal(corrected.intervalRuns[1].phases[1].weightKg,undefined);
     assert.equal(await page.evaluate(()=>Hybrid.db.version()),8);
     const backup=await page.evaluate(async()=>{
       const snapshot=await Hybrid.db.snapshot();
@@ -362,12 +372,16 @@ async function main() {
     });
     assert.deepEqual(backup.history[0].intervalRuns[1].results[1],correction);
     edit = await openEdit();
-    assert.equal(await edit('weight').inputValue(),'18.5');
-    await edit('reps').fill('9');
+    assert.equal(await edit('durationMs').inputValue(),'3');
+    const legacyRow=page.locator('#interval-edit details').filter({hasText:'Вращательный мах'}).first();
+    await legacyRow.locator('summary').click();
+    await legacyRow.locator('[data-interval-edit=reps]').first().fill('9');
     await page.locator('#finish').click();
     await page.locator('#history-view').waitFor();
     const repeated=(await db()).history[0];
-    assert.deepEqual(records(repeated).map(record=>[record.id,record.reps]),[[records(corrected)[0].id,9]]);
+    assert.equal(records(repeated).length,0);
+    assert.deepEqual(repeated.intervalRuns[1].results[1],correction);
+    assert.equal(repeated.sections.find(s=>s.id==='anaerobic').exercises[0].records[0].reps,9);
     await page.locator('[data-view=today]').click();
     await page.locator('.block-tile[data-section=anaerobic]').click();
     assert(await page.evaluate(() => Hybrid.intervals.command(Hybrid.intervals.read().token, 'start', {

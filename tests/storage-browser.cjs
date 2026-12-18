@@ -719,29 +719,29 @@ async function recoveredProfile(context) {
   b.on('dialog', dialog => dialog.accept());
   await openApp(a);
   await a.evaluate(() => Hybrid.db.catalog([{
-    id: 'custom:recovery-profile', name: 'Тестовый профиль', sectionId: 'upper',
-    fields: ['weightKg', 'reps'], distanceUnit: 'm', volumeEnabled: false, status: 'main'
+    id: 'bench', name: 'Тестовый профиль', sectionId: 'upper',
+    fields: ['weightKg', 'reps'], distanceUnit: 'm', volumeEnabled: false, status: 'additional'
   }]));
   await a.reload();
   await ready(a);
   await openApp(b);
   for (const page of [a, b]) {
     await nav(page, 'data');
-    await openDetails(page,'#library-settings-panel');await page.locator('#profile-exercise').selectOption('custom:recovery-profile');
+    await openDetails(page,'#library-settings-panel');await page.locator('#profile-exercise').selectOption('bench');
   }
   const saveProfile = page => page.getByRole('button', { name: 'Сохранить упражнение' });
-  await a.locator('#profile-status').selectOption('additional');
+  await a.locator('#profile-status').selectOption('hidden');
   await saveProfile(a).click();
   await a.getByText('Профиль сохранён. История не удалена.', { exact: true }).waitFor();
-  await b.locator('#profile-status').selectOption('hidden');
+  await b.locator('#profile-status').selectOption('main');
   await saveProfile(b).click();
   await expectStorageError(b, /Данные изменились в другой вкладке/);
   await b.getByRole('button', { name: 'Загрузить актуальные данные' }).click();
   await hiddenError(b);
   assert.equal(await b.locator('#profile-form').count(), 0);
-  await openDetails(b,'#library-settings-panel');await b.locator('#profile-exercise').selectOption('custom:recovery-profile');
-  assert.equal(await b.locator('#profile-status').inputValue(), 'additional');
-  assert.equal((await read(a)).catalog[0].status, 'additional');
+  await openDetails(b,'#library-settings-panel');await b.locator('#profile-exercise').selectOption('bench');
+  assert.equal(await b.locator('#profile-status').inputValue(), 'hidden');
+  assert.equal((await read(a)).catalog[0].status, 'hidden');
 }
 
 const suites = {

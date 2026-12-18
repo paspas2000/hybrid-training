@@ -86,9 +86,7 @@ window.Hybrid = {
 (() => {
  const h=window.Hybrid;
  h.libraryStatus={};
- const additional=new Set(['skips','handstand','medball','kb-clean','lat-pulldown','seated-row','hip-thrust','jump','stepup','ruck','kb-goblet-squat','sandbag-shoulder','overhead-carry','battle-ropes','walk','ski','airbike','elliptical','xc-ski','stair-climber']);
- h.sections.forEach(s=>s.exercises.forEach(([id])=>h.libraryStatus[id]=additional.has(id)?'additional':'main'));
- h.defaultVariants={lunge:['На месте','В ходьбе','Назад'],bench:['Со штангой','С гантелями','На наклонной скамье'],'explosive-pushup':['С отрывом рук','С хлопком','С перемещением к цели'],'single-leg-hop':['На месте','С продвижением'],'direction-jump':['В стороны','К заданной цели'],'broad-jump':['Одиночный прыжок','С последующим вертикальным прыжком'],'jump-rope':['На двух ногах','На одной ноге'],pullup:['Прямой хват','Обратный хват','Нейтральный хват'],row:['Со штангой','С гантелью','С опорой грудью'],'barbell-snatch':['С пола','С виса'],clean:['С пола','С виса'],run:['Непрерывно','Интервалы']};
+ h.defaultVariants={lunge:['На месте','В ходьбе','Назад'],bench:['Со штангой','С гантелями','На наклонной скамье'],'explosive-pushup':['С отрывом рук','С хлопком','С перемещением к цели'],'single-leg-hop':['На месте','С продвижением'],'direction-jump':['В стороны','К заданной цели'],'broad-jump':['Одиночный прыжок','С последующим вертикальным прыжком'],'jump-rope':['На двух ногах','На одной ноге'],pullup:['Прямой хват','Обратный хват','Нейтральный хват'],row:['Со штангой','С гантелью','С опорой грудью'],'barbell-snatch':['С пола','С виса'],clean:['С пола','С виса'],run:['Непрерывно']};
  Object.assign(h.equipment,{skips:'bodyweight','single-leg-hop':'bodyweight','direction-jump':'bodyweight','explosive-pushup':'bodyweight','pogo-jump':'bodyweight','jump-lunge':'bodyweight','front-squat':'barbell','back-extension':'bodyweight','neck-work':'other','shoulder-carry':'load','front-carry':'load','kb-long-cycle':'kettlebell','bulgarian-split-squat':'load',lunge:'load'});
  Object.assign(h.presets,{skips:['distanceM','reps'],'single-leg-hop':['reps','distanceM'],'direction-jump':['reps'],'explosive-pushup':['reps'],'pogo-jump':['reps'],'jump-lunge':['reps'],'back-extension':['reps','weightKg'],'neck-work':['reps'],'shoulder-carry':['weightKg','distanceM'],'front-carry':['weightKg','distanceM'],'kb-long-cycle':['weightKg','durationSec','reps']});
  const traits=(area,patterns,muscles)=>({area,patterns,muscles});
@@ -135,15 +133,13 @@ window.Hybrid = {
  group('squat','squat front-squat zercher-squat kb-goblet-squat');group('hinge','deadlift romanian-deadlift back-extension hip-thrust');group('unilateral','lunge bulgarian-split-squat stepup');group('verticalPull','pullup lat-pulldown');group('horizontalPull','row dumbbell-row seated-row');group('press','press dip bench pushup');group('neck','neck-work');
  group('handCarry','farmer');group('awkwardCarry','sandbag shoulder-carry front-carry sandbag-shoulder overhead-carry ruck');group('repeatedStrength','kb-swing burpee sled-push sled-pull battle-ropes');group('longCycle','kb-long-cycle');group('hold','loaded-hold');
  group('cyclic',h.sections.find(s=>s.id==='endurance').exercises.map(([id])=>id).join(' '));
- const main=new Set('barbell-snatch barbell-jerk kb-snatch kb-jerk broad-jump pogo-jump sprint explosive-pushup squat front-squat zercher-squat romanian-deadlift lunge pullup dumbbell-row press dip bench farmer sandbag kb-swing kb-long-cycle run rowing bike'.split(' '));
  h.defaultVariants.farmer=['В двух руках','В одной руке'];h.defaultVariants.sandbag=['Перед собой','На плече'];h.defaultVariants['kb-snatch']=['С одной гирей','С двумя гирями'];h.defaultVariants['kb-jerk']=['С одной гирей','С двумя гирями'];
  h.defaultVariants['dumbbell-row']=['С опорой рукой','С опорой грудью'];h.defaultVariants['vertical-jump']=['С места','С разбега'];
  h.formatLabels={sets:'Подходы',continuous:'Непрерывная работа',intervals:'Интервалы',circuit:'В составе комплекса'};
  h.exerciseProfiles={};
  for(const section of h.sections)for(const [id,name] of section.exercises){
    const t=h.exerciseTraits[id],q=h.exerciseQualities[id];
-   h.libraryStatus[id]=main.has(id)?'main':'additional';
-   h.exerciseProfiles[id]={id,name,sectionId:section.id,direction:directions[id],areas:t.area==='full'?['upper','lower']: [t.area],area:t.area,patterns:[...t.patterns],muscles:[...t.muscles],primaryQualities:[...q.primary],secondaryQualities:[...q.secondary],fields:[...(h.presets[id]||['weightKg','reps'])],formats:['sets','continuous','intervals','circuit'],equipment:[h.equipment[id]],status:h.libraryStatus[id]};
+   h.exerciseProfiles[id]={id,name,sectionId:section.id,direction:directions[id],areas:t.area==='full'?['upper','lower']: [t.area],area:t.area,patterns:[...t.patterns],muscles:[...t.muscles],primaryQualities:[...q.primary],secondaryQualities:[...q.secondary],fields:[...(h.presets[id]||['weightKg','reps'])],formats:['sets','continuous','intervals','circuit'],equipment:[h.equipment[id]]};
  }
  // Holding a bar in a squat does not count as carrying a load.
 })();
@@ -159,34 +155,7 @@ window.Hybrid = {
   if(bodyweight)h.bodyweightIds.push(id);
  };
  add('kb-row','Тяга гири','kettlebell','horizontalPull');add('kb-press','Жим гири стоя','kettlebell','verticalPress');add('bodyweight-squat','Приседания с собственным весом','bodyweight','squat',['reps'],true);
- const folder=(id,title,sectionId,exerciseIds)=>({id,title,sectionId,exerciseIds});
- h.catalogGroups=[
-  folder('snatch','Рывок штанги','skill',['barbell-snatch']),
-  folder('clean','Взятие на грудь','skill',['clean']),
-  folder('jerk','Толчок штанги','skill',['clean-and-jerk','barbell-jerk','push-press']),
-  folder('kettlebell-power','Рывок и толчок гири','skill',['kb-snatch','kb-jerk']),
-  folder('jumps','Прыжки','skill',['vertical-jump','broad-jump','jump']),
-  folder('throws','Броски медбола','skill',['medball']),
-  folder('squats','Приседания','strength',['squat','front-squat','zercher-squat','bulgarian-split-squat','kb-goblet-squat']),
-  folder('deadlifts','Становые тяги','strength',['deadlift','romanian-deadlift']),
-  folder('standing-press','Жим стоя','strength',['press','kb-press']),
-  folder('bench-dips','Жим лёжа и брусья','strength',['bench','dip']),
-  folder('pullups','Подтягивания','strength',['pullup']),
-  folder('rows','Горизонтальная тяга','strength',['dumbbell-row','kb-row']),
-  folder('swings','Махи гирей','capacity',['kb-swing']),
-  folder('kettlebell-cycles','Гиревые циклические движения','capacity',['kb-snatch','kb-jerk','kb-long-cycle']),
-  folder('carries-holds','Переносы и удержания','capacity',['farmer','sandbag','shoulder-carry','front-carry','overhead-carry','loaded-hold']),
-  folder('sleds','Сани','capacity',['sled-push','sled-pull']),
-  folder('calisthenics','Калистеника и работа ног','capacity',['pushup','pullup','bodyweight-squat','lunge','stepup','kb-goblet-squat']),
-  folder('running','Бег','endurance',['run']),
-  folder('rope','Скакалка','endurance',['jump-rope']),
-  folder('rowing','Гребля','endurance',['rowing']),
-  folder('cycling','Велотренажёр','endurance',['bike','airbike'])
- ];
  h.sections.find(s=>s.id==='skill').title='Мощность';h.sections.find(s=>s.id==='capacity').title='Работоспособность';
- const included=new Set(h.catalogGroups.flatMap(g=>g.exerciseIds));
- for(const [id,profile] of Object.entries(h.exerciseProfiles)){const status=included.has(id)?'main':'hidden';h.libraryStatus[id]=status;profile.status=status;}
- h.personalLibrary=Object.fromEntries(h.sections.map(s=>[s.id,{main:[...new Set(h.catalogGroups.filter(g=>g.sectionId===s.id).flatMap(g=>g.exerciseIds))],additional:[]}])) ;
  h.catalogGroupsForExercise=id=>h.catalogGroups.filter(group=>group.exerciseIds.includes(id));
  h.personalSectionFor=(id,selected=null)=>selected&&h.sections.some(s=>s.id===selected)?selected:h.catalogGroupsForExercise(id)[0]?.sectionId||h.exerciseProfiles[id]?.sectionId||'strength';
  h.defaultVariants.deadlift=['Классическая','Сумо'];h.defaultVariants['clean-and-jerk']=['Полный цикл'];
@@ -212,7 +181,7 @@ window.Hybrid = {
  const rules=type=>({weighted:'total',bodyweight:'added',repetitions:'none',hold:'none',carry:'total',cardio:'none'}[type]);
  function create(type='weighted',options={}){return validate({version:1,type,weight:rules(type),equipment:'load',implements:1,distanceUnit:'m',distance:type==='carry'||type==='cardio',time:false,...options})}
  function fields(p){const w=p.weight==='none'?[]:[p.weight==='added'?'addedWeightKg':'weightKg'];return p.type==='weighted'||p.type==='repetitions'?[...w,'reps',...(p.time?['durationSec']:[])]:p.type==='bodyweight'?['reps','addedWeightKg']:p.type==='hold'?[...w,'durationSec']:p.type==='carry'?[...w,'distanceM',...(p.time?['durationSec']:[])]:['durationSec',...(p.distance?['distanceM']:[])]}
- function weightLabel(p){if(p.weight==='added')return 'Доп. вес, кг';if(p.weight==='plates')return 'Вес блинов, кг';if(p.weight==='implement')return p.equipment==='kettlebell'?'Вес одной гири, кг':p.equipment==='dumbbell'?'Вес одной гантели, кг':p.equipment==='plate'?'Вес одного блина, кг':'Вес одного снаряда, кг';return p.equipment==='barbell'?'Вес штанги, кг':p.equipment==='sandbag'?'Вес мешка, кг':'Вес груза, кг'}
+ function weightLabel(p){if(p.equipment==='trapBar'&&p.weight==='total')return 'Общий вес, кг';if(p.weight==='added')return 'Доп. вес, кг';if(p.weight==='plates')return 'Вес блинов, кг';if(p.weight==='implement')return p.equipment==='kettlebell'?'Вес одной гири, кг':p.equipment==='dumbbell'?'Вес одной гантели, кг':p.equipment==='plate'?'Вес одного блина, кг':'Вес одного снаряда, кг';return p.equipment==='barbell'?'Вес штанги, кг':p.equipment==='sandbag'?'Вес мешка, кг':'Вес груза, кг'}
  function description(p){return p.weight==='implement'?p.implements+' '+(p.equipment==='kettlebell'?(p.implements===1?'гиря':p.implements<=4?'гири':'гирь'):p.equipment==='dumbbell'?(p.implements===1?'гантель':p.implements<=4?'гантели':'гантелей'):'снаряд(а)'):''}
  const defaults={};
  for(const s of h.sections)for(const [id] of s.exercises){
@@ -274,6 +243,16 @@ window.Hybrid = {
     primaryQualities: h.exerciseQualities[rotationalSwing].primary,
     secondaryQualities: h.exerciseQualities[rotationalSwing].secondary
   });
+  h.recording.equipment.trapBar = 'Трэп-гриф';
+  addExercise('trap-bar-farmer-carry', 'Фермерская прогулка с трэп-грифом', 'capacity', 'farmer',
+    h.recording.create('carry', {equipment:'trapBar'}));
+  addExercise('interval-run', 'Высокоинтенсивный интервальный бег', 'anaerobic', 'run',
+    h.recording.create('cardio', {distance:false, equipment:'bodyweight'}));
+  h.exerciseProfiles['interval-run'].formats = ['intervals'];
+  h.exerciseProfiles.run.formats = ['continuous'];
+  h.exerciseProfiles['trap-bar-farmer-carry'].formats = ['sets','circuit'];
+  h.exerciseQualities['interval-run'] = {primary:['anaerobic'],secondary:['aerobic']};
+  Object.assign(h.exerciseProfiles['interval-run'], {primaryQualities:['anaerobic'],secondaryQualities:['aerobic']});
   addExercise('trap-bar-deadlift', 'Тяга трэп-грифа', 'strength', 'deadlift', {...h.recording.defaults.deadlift});
   const muscleUpId = h.muscleUpId = 'custom:44b3a432-e485-4ea8-b599-2f78438b2a8b';
   addExercise(muscleUpId, 'Выход силой', 'skill', 'pullup', {...h.recording.defaults.pullup});
@@ -289,7 +268,7 @@ window.Hybrid = {
   addExercise('uphill-walk', 'Ходьба в гору', 'endurance', 'walk', {...h.recording.defaults.walk});
   addExercise('shuttle-run', 'Челночный бег', 'anaerobic', 'run', {...h.recording.defaults.run});
 
-  const names = {press: 'Армейский жим', medball: 'Бросок медбола вперёд', walk: 'Быстрая ходьба'};
+  const names = {run:'Продолжительный спокойный бег', press: 'Армейский жим', medball: 'Бросок медбола вперёд', walk: 'Быстрая ходьба'};
   for (const section of h.sections) {
     for (const exercise of section.exercises) {
       if (names[exercise[0]]) {
@@ -305,27 +284,11 @@ window.Hybrid = {
   h.defaultVariants['medball-side-throw'] = ['Вправо', 'Влево'];
   h.defaultVariants.walk = ['Быстрая ходьба'];
 
-  h.catalogGroups = [
-    {id: 'power', title: 'Взрывная мощность', sectionId: 'skill', exerciseIds: ['kb-snatch', 'kb-swing', 'clean', 'barbell-snatch', 'clean-and-jerk', 'barbell-jerk', 'broad-jump', 'vertical-jump', 'medball', 'medball-side-throw']},
-    {id: 'strength', title: 'Сила', sectionId: 'strength', exerciseIds: ['deadlift', 'romanian-deadlift', 'squat', 'front-squat', 'stepup', 'lunge', 'dumbbell-row', 'row', 'pullup', 'pushup', 'bench', 'press', 'dumbbell-press']},
-    {id: 'applied', title: 'Прикладная сила', sectionId: 'capacity', exerciseIds: ['farmer', 'suitcase-carry', 'sandbag-shoulder', 'sandbag']},
-    {id: 'repeated', title: 'Повторные интенсивные усилия', sectionId: 'anaerobic', exerciseIds: ['shuttle-run', 'run']},
-    {id: 'aerobic', title: 'Аэробная выносливость', sectionId: 'endurance', exerciseIds: ['walk', 'uphill-walk', 'bike', 'run']}
-  ];
   h.equipment['dumbbell-press'] = 'load';
   h.exerciseProfiles['dumbbell-press'].equipment = ['load'];
-  h.activeExerciseIds = [...new Set(h.catalogGroups.flatMap(group => group.exerciseIds))];
-  const active = new Set(h.activeExerciseIds);
-  for (const [id, profile] of Object.entries(h.exerciseProfiles)) {
-    profile.status = active.has(id) ? 'main' : 'hidden';
-    h.libraryStatus[id] = profile.status;
-  }
-  h.personalLibrary = Object.fromEntries(h.sections.map(section => [section.id, {
-    main: [...new Set(h.catalogGroups.filter(group => group.sectionId === section.id).flatMap(group => group.exerciseIds))], additional: []
-  }]));
 })();
 
-// Four blocks are used for new sessions. Five-block records retain their original IDs.
+// Preserve the historical four- and five-block definitions during the split into A–F.
 (() => {
   const h = window.Hybrid;
   h.legacySections = h.sections.filter(section => section.id === 'anaerobic');
@@ -338,13 +301,7 @@ window.Hybrid = {
   const endurance = h.sections.find(section => section.id === 'endurance');
   endurance.title = 'Выносливость';
   endurance.number = '04';
-  for (const group of h.catalogGroups) {
-    if (group.sectionId === 'anaerobic') group.sectionId = 'capacity';
-  }
   h.exerciseProfiles['shuttle-run'].sectionId = 'capacity';
-  h.personalLibrary = Object.fromEntries(h.sections.map(section => [section.id, {
-    main: [...new Set(h.catalogGroups.filter(group => group.sectionId === section.id).flatMap(group => group.exerciseIds))], additional: []
-  }]));
 })();
 
 (() => {
@@ -374,29 +331,33 @@ window.Hybrid = {
 
   h.sections = [
     {...h.sections.find(section => section.id === 'skill'), number: 'A', title: 'Мощность'},
-    {id: 'lower', number: 'B', title: 'Сила ног', subtitle: 'Основное упражнение на нижнюю часть тела.', exercises: lowerExercises},
-    {id: 'upper', number: 'C', title: 'Сила верха', subtitle: 'Основное упражнение на верхнюю часть тела.', exercises: upperExercises},
-    {...capacity, number: 'D', title: 'Прикладная сила'},
-    {...anaerobic, number: 'E', title: 'Работоспособность'},
-    {...h.sections.find(section => section.id === 'endurance'), number: 'F', title: 'Выносливость'}
+    {id: 'lower', number: 'B', title: 'Сила ног', subtitle: 'Фронтальный присед и тяга трэп-грифа.', exercises: lowerExercises},
+    {id: 'upper', number: 'C', title: 'Сила верха', subtitle: 'Жим лёжа, подтягивания и тяга в наклоне.', exercises: upperExercises},
+    {...capacity, number: 'D', title: 'Прикладная сила', subtitle: 'Фермерская прогулка с трэп-грифом.'},
+    {...anaerobic, number: 'E', title: 'Работоспособность', subtitle: 'Интенсивный бег и восстановление.'},
+    {...h.sections.find(section => section.id === 'endurance'), number: 'F', title: 'Выносливость', subtitle: 'Продолжительный спокойный бег.'}
   ];
   h.legacySections = [{...oldStrength, title: 'Сила — старые записи'}];
-  h.catalogGroups = [
-    {id: 'power', title: 'Основные', sectionId: 'skill', exerciseIds: ['barbell-snatch', 'clean-and-jerk', h.muscleUpId]},
-    {id: 'lower-main', title: 'Основные', sectionId: 'lower', exerciseIds: ['front-squat', 'deadlift']},
-    {id: 'lower-extra', title: 'Дополнительные', sectionId: 'lower', additional: true, exerciseIds: ['zercher-squat', 'romanian-deadlift', 'trap-bar-deadlift']},
-    {id: 'upper-main', title: 'Основные', sectionId: 'upper', exerciseIds: ['press', 'bench', 'pullup']},
-    {id: 'upper-extra', title: 'Дополнительные', sectionId: 'upper', additional: true, exerciseIds: ['row', lu]},
-    {id: 'applied', title: 'Основные', sectionId: 'capacity', exerciseIds: ['farmer']},
-    {id: 'applied-extra', title: 'Дополнительные', sectionId: 'capacity', additional: true, exerciseIds: ['suitcase-carry']},
-    {id: 'repeated', title: 'Основные', sectionId: 'anaerobic', exerciseIds: ['burpee']},
-    {id: 'repeated-extra', title: 'Дополнительные', sectionId: 'anaerobic', additional: true, exerciseIds: ['kb-rotational-swing']},
-    {id: 'aerobic', title: 'Основные', sectionId: 'endurance', exerciseIds: ['run']}
-  ];
+  const active = {
+    skill: ['barbell-snatch', 'clean-and-jerk'],
+    lower: ['front-squat', 'trap-bar-deadlift'],
+    upper: ['bench', 'pullup', 'row'],
+    capacity: ['trap-bar-farmer-carry'],
+    anaerobic: ['interval-run'],
+    endurance: ['run']
+  };
+  h.catalogGroups = h.sections.map(({id, title}) => ({id, title, sectionId:id, exerciseIds:active[id]}));
+  // Keep the former mapping for combined blocks in old journals.
+  const archivedBlocks = new Map([
+    ['deadlift','lower'], ['zercher-squat','lower'], ['romanian-deadlift','lower'],
+    ['press','upper'], ['lu-raise','upper'], ['farmer','capacity'], ['suitcase-carry','capacity'],
+    ['burpee','anaerobic'], ['kb-rotational-swing','anaerobic']
+  ]);
+  h.journalBlock = id => h.catalogGroupsForExercise(id)[0]?.sectionId ?? archivedBlocks.get(id);
   h.activeExerciseIds = [...new Set(h.catalogGroups.flatMap(group => group.exerciseIds))];
   for (const [id, profile] of Object.entries(h.exerciseProfiles)) {
     const group = h.catalogGroupsForExercise(id)[0];
-    profile.status = group ? (group.additional ? 'additional' : 'main') : 'hidden';
+    profile.status = group ? 'main' : 'hidden';
     h.libraryStatus[id] = profile.status;
     if (group) profile.sectionId = group.sectionId;
   }
@@ -406,10 +367,6 @@ window.Hybrid = {
       .flatMap(group => group.exerciseIds)) : h.activeExerciseIds;
     return [...ids].filter(id => !hidden.has(id));
   };
-  h.personalLibrary = Object.fromEntries(h.sections.map(section => [section.id, {
-    main: h.catalogGroups.filter(group => group.sectionId === section.id && !group.additional).flatMap(group => group.exerciseIds),
-    additional: h.catalogGroups.filter(group => group.sectionId === section.id && group.additional).flatMap(group => group.exerciseIds)
-  }]));
-  h.blockForExercise = id => id === h.muscleUpId ? 'upper' : h.catalogGroupsForExercise(id)[0]?.sectionId || (lowerSet.has(id) ? 'lower' : 'upper');
+  h.blockForExercise = id => id === h.muscleUpId ? 'upper' : h.journalBlock(id) || (lowerSet.has(id) ? 'lower' : 'upper');
   h.attemptExerciseIds = ['barbell-snatch', 'clean-and-jerk'];
 })();

@@ -51,11 +51,21 @@
     return { references };
   }
 
+  function requireActiveGoal(goal, catalog) {
+    if (!Hybrid.catalogExerciseIds(goal.block, catalog).includes(goal.exerciseId)) {
+      throw Error('Упражнение «' + goal.exerciseId + '» отсутствует в указанном блоке актуального каталога.');
+    }
+    if (goal.exerciseId === 'trap-bar-deadlift' && goal.intensity && goal.intensity.basis !== 'total') {
+      throw Error('Для тяги трэп-грифа укажи общий вес вместе с грифом.');
+    }
+  }
+
   function confirm(state, start, plannedSessions, goals, history, today, uid, at) {
     const current = weekStart(today);
     if (start !== current && start !== shiftDay(current, 7)) {
       throw new Error('План можно подтвердить на текущую или следующую неделю.');
     }
+    for (const goal of goals) requireActiveGoal(goal, state.catalog);
     const plans = [...(state.plans ?? [])];
     const index = plans.findIndex(plan => plan.weekStart === start);
     const previous = plans[index];
@@ -80,9 +90,7 @@
     list(plan.goals, 1000, (goal) => {
       validateGoal(goal);
       if (!goal.block) throw Error('Для каждой цели укажи блок A–F.');
-      if (!Hybrid.catalogExerciseIds(goal.block).includes(goal.exerciseId)) {
-        throw Error('Упражнение «' + goal.exerciseId + '» отсутствует в указанном блоке актуального каталога.');
-      }
+      requireActiveGoal(goal);
     }, goalKey);
     return plan;
   }

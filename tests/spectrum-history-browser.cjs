@@ -182,12 +182,11 @@ const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', 
   assert.equal(await cards.count(),1);
   assert(await multi.evaluate(node=>node.open));
   assert.match(await multi.locator('.history-content').innerText(),/Смена темпа после правки/);
+  const beforeRepeat=await page.evaluate(()=>Hybrid.db.read());
   await multi.getByRole('button',{name:'Повторить тренировку',exact:true}).click();
-  await waitForAsync(page, async()=>{
-   const {draft,history}=await Hybrid.db.read();
-   return history.length===2&&draft.sections.some(section=>section.exercises.some(exercise=>exercise.records.some(record=>record.pending)));
-  });
-  assert(await page.locator('#today-view').isVisible());
+  await page.locator('#toast').filter({hasText:'Нельзя повторить тренировку'}).waitFor();
+  assert(await page.locator('#history-view').isVisible());
+  assert.deepEqual(await page.evaluate(()=>Hybrid.db.read()),beforeRepeat);
   assert.deepEqual(errors,[]);
   console.log('PASS: Spectrum History calendar, filters, focus, repeated navigation, preserved expansion, legacy detail and workout operations.');
  }finally{

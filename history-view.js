@@ -2,6 +2,7 @@
 
 (() => {
  const { sections, model } = Hybrid;
+ const intervalName = Hybrid.exerciseProfiles['interval-run'].name;
  const { groupMembers, historyBlockId, historyFacts, lastMeasuredRecord } = Hybrid.historyFacts;
 
  function create(root, { getWorkouts, commands, el, count, dateLabel, fmt, plural, basisNames, bodyweightNames,
@@ -158,6 +159,15 @@
     }
     append(groupBlock,grouped);
    }
+   if(facts.intervals.length){
+    const item=el('div','','history-item');
+    item.append(el('strong',intervalName));
+    for(const {work,rest,activeMs,rounds} of facts.intervals){
+     item.append(el('p','Работа '+fmt(work/1000)+' с · отдых '+(rest===null?'—':fmt(rest/1000)+' с')+
+      ' · активное время '+fmt(activeMs/1000)+' с · завершено раундов '+rounds));
+    }
+    append('anaerobic',item);
+   }
    for(const section of [...sections,...Hybrid.legacySections]){
     const id=section.id,time=id==='strength'||id==='capacity'&&combined?undefined:facts.measured.get(id);
     const effort=workout.sectionRpe?.[id];
@@ -214,7 +224,7 @@
      !Hybrid.timing.countsAsPerformed(w,block.value)&&facts.measured.has(block.value);
     if(filter.date&&w.date!==filter.date||!hasBlock)return false;
     if(!query)return true;
-    return [w.date,dateLabel(w.date),w.note,...w.sections.flatMap(section=>section.exercises.flatMap(exercise=>
+    return [w.date,dateLabel(w.date),w.note,facts.intervals.length?intervalName:'',...w.sections.flatMap(section=>section.exercises.flatMap(exercise=>
      [exercise.name,exercise.variant,exercise.note,...exercise.records.map(record=>record.note)])),
      ...(w.groups||[]).flatMap(group=>[group.name,group.note])].join(' ').toLocaleLowerCase('ru-RU').includes(query);
    });
@@ -230,7 +240,8 @@
     workoutByCard.set(card,w);
     const date=el('time',dateLabel(w.date),'history-date');date.dateTime=w.date;
     head.append(date,historySignature(facts.blocks));
-    const details=count(w)+' '+plural(count(w),['упражнение','упражнения','упражнений']);
+    const exerciseCount=count(w)+Number(facts.intervals.length>0);
+    const details=exerciseCount+' '+plural(exerciseCount,['упражнение','упражнения','упражнений']);
     const time=facts.total===null?'':(facts.totalIncomplete?'Учтённое время ':'')+model.formatDuration(facts.total);
     head.append(el('span',details+(time?' · '+time:''),'history-meta'));
     const highlights=historyHighlights(w);

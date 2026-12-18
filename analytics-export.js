@@ -39,7 +39,7 @@
         calculatedActiveMs:values.calculatedActiveMs, measuredStatus:result.status, status,
         calculation,
         ...(result.correction ? { correction:result.correction } : {}),
-        loadKg, reps:values.reps ?? null
+        ...(exerciseId === 'interval-run' ? {} : {loadKg, reps:values.reps ?? null})
       })));
     const exercises = [...exerciseWorkouts].map(([key, entries]) => {
       const [block, exerciseId] = JSON.parse(key);

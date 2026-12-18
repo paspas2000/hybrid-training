@@ -19,9 +19,9 @@ const today = '2026-11-25';
 const at = today + 'T10:00:00Z';
 const start = '2026-11-23';
 const next = '2026-11-30';
-const goals = [{ exerciseId: 'deadlift', metric: 'reps', target: 20 }];
+const goals = [{ exerciseId: 'front-squat', metric: 'reps', target: 20 }];
 const source = { ...model.empty(), id: 'workout', date: '2026-11-22', completedAt: '2026-11-22T11:00:00Z' };
-source.sections.find(section => section.id === 'lower').exercises.push({ id: 'item', exerciseId: 'deadlift', name: 'Deadlift',
+source.sections.find(section => section.id === 'lower').exercises.push({ id: 'item', exerciseId: 'front-squat', name: 'Фронтальный присед',
   note: '', records: [{ id: 'record', reps: 3, weightKg: 100 }] });
 const workout = model.validate(source, true);
 const approved = weeklyStorage.confirm({}, start, 3, goals, [workout], today, uid, at);
@@ -80,7 +80,7 @@ console.log('Weekly plan storage and backup contracts passed.');
 
 const typedPlanBackup = vm.runInContext(`
   const typed = weeklyStorage.confirm(approved, start, 3,
-    [{block:'lower',exerciseId:'deadlift',metric:'reps',target:30,intensity:{basis:'total',weightKg:80}}],
+    [{block:'lower',exerciseId:'front-squat',metric:'reps',target:30,intensity:{basis:'total',weightKg:80}}],
     [workout], today, uid, at);
   fullBackup.build({...typed, revision:4, history:[workout], conflicts:[]}, at);
 `, context);
@@ -102,7 +102,7 @@ vm.runInContext(
   "const exchangeRevision = exchangeState.plans[0].revisions[0];", context);
 const exchange = expression => vm.runInContext(expression, context);
 assert.deepEqual(Array.from(exchange('exchanged.goals.map(goal=>goal.block)')),
-  ['skill','lower','upper','capacity','anaerobic','endurance']);
+  ['skill','lower','upper','capacity','anaerobic','skill','lower','upper','upper','endurance']);
 assert.equal(exchange('JSON.stringify(weeklyStorage.exportPlan(exchanged.weekStart,exchangeRevision))'),
   exchange('JSON.stringify(exchanged)'));
 assert.equal(exchange('weeklyStorage.importPlan(exchangeState,{...exchanged,goals:exchanged.goals.slice().reverse()},exchangeRevision.id,[],\'2026-12-04\',uid,at)'),null);
@@ -123,3 +123,35 @@ assert.throws(()=>exchange("weeklyStorage.removePlan(amended,start,amended.plans
 assert.equal(exchange("JSON.stringify(weeklyStorage.removePlan(amended,start,amended.plans[0].id,amended.plans[0].revisions[1].id))"),
   exchange("JSON.stringify({plans:[amended.plans[1]]})"));
 console.log('PASS: revision-preserving plan export and guarded deletion of one plan.');
+
+for(const patch of [
+ {exerciseId:'farmer',block:'capacity',metric:'distanceM',intensity:{basis:'implement',weightKg:24}},
+ {exerciseId:'trap-bar-farmer-carry',block:'capacity',metric:'distanceM',intensity:{basis:'implement',weightKg:100}},
+ {exerciseId:'trap-bar-deadlift',block:'lower',metric:'reps',intensity:{basis:'implement',weightKg:100}},
+ {exerciseId:'interval-run',block:'anaerobic',metric:'activeMs'},
+ {exerciseId:'interval-run',block:'anaerobic',metric:'activeMs',intensity:{workMs:30000,restMs:60000,weightKg:12}}
+]){
+ context.invalidGoal={...patch,target:10};
+ assert.throws(()=>exchange("weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,goals:[invalidGoal]}))"));
+}
+
+// Restoration preserves former exercises. Only newly approved goals use the active catalogue.
+exchange(`
+ const oldGoals = [
+  {exerciseId:'farmer',block:'capacity',metric:'distanceM',target:100,intensity:{basis:'implement',weightKg:24}},
+  {exerciseId:'burpee',block:'anaerobic',metric:'activeMs',target:90000,intensity:{workMs:30000,restMs:15000}},
+  {exerciseId:'deadlift',block:'lower',metric:'reps',target:15}
+ ];
+ const oldPlan = { ...approved.plans[0], revisions:[{...approved.plans[0].revisions[0], goals:oldGoals}] };
+ const oldState = {...approved, plans:[oldPlan],revision:10,history:[workout],conflicts:[]};
+ const oldBackup = fullBackup.build(oldState,at);
+ const restored = fullBackup.parse(fullBackup.serialize(oldBackup)).settings;
+ const updated = weeklyStorage.confirm(restored,start,3,exchanged.goals,[workout],today,uid,at);
+ const updatedBackup = fullBackup.build({...oldState,...updated,revision:11},at);
+ const reread = fullBackup.parse(fullBackup.serialize(updatedBackup)).settings;
+`);
+assert.throws(()=>exchange('weeklyStorage.confirm(restored,start,3,oldGoals,[],today,uid,at)'),/farmer/);
+assert.equal(exchange('JSON.stringify(reread.plans[0].revisions[0])'),exchange('JSON.stringify(oldPlan.revisions[0])'));
+assert.equal(exchange('JSON.stringify(reread.plans[0].revisions[1].goals)'),exchange('JSON.stringify(exchanged.goals)'));
+assert.equal(exchange('JSON.stringify(reread.references)'),exchange('JSON.stringify(oldState.references)'));
+console.log('PASS: archived goals, active replacement and frozen references survive full backup round trips.');

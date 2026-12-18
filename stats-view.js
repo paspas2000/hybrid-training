@@ -246,10 +246,15 @@
    $('#lab-block-name').textContent=sections.find(section=>section.id===statsBlock)?.title||'Все блоки';
    for(const button of $('#lab-blocks').children)button.setAttribute('aria-pressed',String(button.dataset.labBlock===statsBlock));
    const query=$('#stats-search').value.toLocaleLowerCase('ru').trim();
-   const recorded=new Set(Hybrid.analytics.exerciseOptions(getHistory(),statsBlock).map(item=>item.id));
+   const archived=Hybrid.analytics.exerciseOptions(getHistory(),statsBlock);
+   const recorded=new Set(archived.map(item=>item.id));
    select.replaceChildren(new Option('Выбери упражнение',''));
    for(const {id,name} of exercises(statsBlock).sort((a,b)=>a.name.localeCompare(b.name,'ru'))){
     if(name.toLocaleLowerCase('ru').includes(query))select.add(new Option(name,id));
+   }
+   const active=new Set([...select.options].map(option=>option.value));
+   for(const {id,name} of archived)if(!active.has(id)&&name.toLocaleLowerCase('ru').includes(query)){
+    select.add(new Option(name+' · архив',id));
    }
    const available=[...select.options].slice(1);
    select.value=(available.find(option=>option.value===previous)??available.find(option=>recorded.has(option.value))??available[0])?.value??'';
@@ -272,14 +277,13 @@
    const frequency=Hybrid.simpleStats.frequency(getHistory());
    root.replaceChildren();
    for(const section of sections){
-    const main=new Set(Hybrid.personalLibrary[section.id]?.main||[]);
-    if(!main.size)continue;
+    const entries=exercises(section.id);
+    if(!entries.length)continue;
     const group=el('section','','frequency-group');
     group.style.setProperty('--frequency-color',blockColors[section.id]);
     group.dataset.section=section.id;
     const list=el('ul','','exercise-frequency-list');
-    for(const {id,name} of exercises(section.id)){
-     if(!main.has(id))continue;
+    for(const {id,name} of entries){
      const item=frequency.get(id),count=item?.count28??0;
      let last='Нет записей';
      if(item){

@@ -11,7 +11,7 @@
   const countdownKey = storageKey + ':countdown';
   const defaults = {
     mode: 'sequential', rounds: 3, transition: 10, sound: true,
-    exercises: [{ exerciseId: 'burpee', work: 30, rest: 15, rounds: 3 }]
+    exercises: [{ exerciseId: 'interval-run', work: 30, rest: 15, rounds: 3 }]
   };
 
   function createIntervalView({ read, snapshot, command, measure, entries, nameFor, measurementProfile }) {
@@ -227,7 +227,7 @@
       $('transition').value = config.transition;
       $('sound').checked = config.sound !== false;
       const exercises = Array.isArray(config.exercises) ? config.exercises.filter(item =>
-        item && typeof item.exerciseId === 'string').slice(0, 100) : [];
+        item && entries().some(entry => entry.id === item.exerciseId)).slice(0, 100) : [];
       for (const item of exercises.length ? exercises : defaults.exercises) addRow(item);
       updateSetup();
       initialized = true;
@@ -386,8 +386,9 @@
       setText('next', exercise ? (phase.kind === 'rest' ? 'Далее · ' : '') + 'Раунд ' + exercise.round +
         (phase?.kind === 'work' && next ? ' · Далее ' + nameFor(next.exerciseId) : '') : '');
       $('progress').max = planned;
-      $('progress').value = observedWork.length;
-      setText('progress-label', 'Пройдено интервалов · ' + observedWork.length + ' / ' + planned);
+      const completed = observedWork.filter(result => result.status === 'completed').length;
+      $('progress').value = completed;
+      setText('progress-label', 'Завершено раундов · ' + completed + ' / ' + planned);
       setText('work-total', wholeSeconds(observed.work));
       setText('rest-total', wholeSeconds(observed.rest));
       setText('transition-total', wholeSeconds(observed.transition));
@@ -409,7 +410,7 @@
       persist();
     };
     $('add').onclick = () => {
-      addRow({ ...defaults.exercises[0], exerciseId: '' }).focus();
+      addRow({ ...defaults.exercises[0] }).focus();
       updateSetup();
     };
     setup.onsubmit = event => {

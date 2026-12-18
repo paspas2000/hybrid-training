@@ -127,19 +127,23 @@
 
   function intervalSeries(fact, control) {
     const { phase, result, protocol, protocolParts, loadKg, standard, ambiguous, mergedRest, status } = fact;
-    const key = [protocol, standard];
+    // A running protocol is defined by work/rest, independently of planned round count.
+    const key = fact.exerciseId === 'interval-run' && !ambiguous
+      ? [phase.kind === 'work' ? phase.durationMs : null, fact.scheduledRestMs, standard]
+      : [protocol, standard];
     if (mergedRest) key.push('merged-rest', phase.durationMs);
     const durationMs = result.correction?.durationMs ?? result.durationMs;
     if (control) key.push(phase.round ?? phase.id, durationMs, status, loadKg);
     const seconds = ms => Math.round(ms / 1000) + ' с';
-    const protocols = new Map(protocolParts.filter(([kind, id]) => kind === 'work' && id === fact.exerciseId)
+    const parts = fact.exerciseId === 'interval-run' ? [['work', fact.exerciseId, phase.durationMs, fact.scheduledRestMs]] : protocolParts;
+    const protocols = new Map(parts.filter(([kind, id]) => kind === 'work' && id === fact.exerciseId)
       .map(([, , work, rest]) => [JSON.stringify([work, rest]), 'работа ' + seconds(work) + ' · отдых ' +
         (typeof rest === 'number' ? seconds(rest) : '—')]));
     const label = 'Интервалы · ' + [...protocols.values()].join(' / ') +
       (mergedRest ? ' · отдых со сменой ' + seconds(phase.durationMs) : '') +
       (control ? ' · раунд ' + (phase.round ?? '—') + ' · ' + seconds(durationMs) +
         (loadKg === null ? '' : ' · ' + loadKg + ' кг') : '');
-    return { key, label, comparable: standard !== null && !ambiguous &&
+    return { key, label, comparable: standard !== null && !ambiguous && (fact.exerciseId !== 'interval-run' || fact.scheduledRestMs !== null) &&
       (!control || loadKg !== null || h.recording.defaults[fact.exerciseId]?.weight === 'none'),
       reason: ambiguous ? 'Базовый отдых и смена упражнения неразличимы.' :
         standard === null ? 'Стандарт выполнения не зафиксирован.' : 'Нагрузка интервала не зарегистрирована.' };
@@ -164,6 +168,7 @@
   function progress(history, options = {}) {
     const { block='skill', exerciseId='', period='rolling28', references=[] } = options;
     let metrics = (definitions[block] || []).map(([id,label,unit,kind='result']) => ({id,label,unit,kind}));
+    if (exerciseId === 'interval-run') metrics = metrics.filter(item => ['activeMs','rounds'].includes(item.id));
     if (block === 'skill') metrics = exerciseId === h.muscleUpId
       ? [metrics.find(item => item.id === 'reps'), ...metrics.filter(item => item.kind === 'load')]
       : metrics.filter(item => item.id !== 'reps');
@@ -198,8 +203,10 @@
         sum:0,max:-Infinity,numerator:0,denominator:0,observations:0,unknown:0});
       const point = points.get(identity);
       if (fact.source === 'interval' && fact.phase.kind === 'work') {
-        point.loadsKg ??= new Set();
-        point.loadsKg.add(fact.loadKg);
+        if (fact.exerciseId !== 'interval-run') {
+          point.loadsKg ??= new Set();
+          point.loadsKg.add(fact.loadKg);
+        }
         if (fact.calculation !== 'measured') {
           point.adjustments ??= new Set();
           point.adjustments.add(fact.calculation);

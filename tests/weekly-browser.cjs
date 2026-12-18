@@ -94,7 +94,7 @@ async function main() {
       await view.locator('#weekly-add').click();
       assert.equal(await view.locator('#weekly-goals-input option[value=press]').count(),0);
       const newGoal=view.locator('#weekly-goals-input > :last-child');
-      await newGoal.locator('select').first().selectOption('burpee');
+      await newGoal.locator('select').first().selectOption('interval-run');
       assert.equal(await newGoal.locator('[data-goal-field=work]').count(),1);
       assert.equal(await newGoal.locator('[data-goal-field=rest]').count(),1);
       assert.equal(await newGoal.locator('[data-goal-field=weight]').count(),0);
@@ -111,7 +111,7 @@ async function main() {
         [{...file,goals:[{...file.goals[0],exerciseId:'guess'}]},/актуального каталога/],
         [{...file,goals:[{...file.goals[1],exerciseId:'squat'}]},/актуального каталога/],
         [{...file,goals:[{...file.goals[1],exerciseId:'bench'}]},/актуального каталога/],
-        [{...file,goals:[{...file.goals[2],exerciseId:'press'}]},/скрыто в локальном каталоге/],
+        [{...file,goals:[{...file.goals[2],exerciseId:'press'}]},/актуального каталога/],
         [{...file,goals:[{...file.goals[0],intensity:{weightKg:-1,basis:'total'}}]},/число/]
       ]) {
         await upload(invalid);
@@ -121,7 +121,7 @@ async function main() {
       }
       await upload(file);
       await apply.waitFor();
-      assert.equal(await view.locator('#weekly-import-preview li').count(),6);
+      assert.equal(await view.locator('#weekly-import-preview li').count(),10);
       assert.deepEqual(await snapshot(view),initial);
       await apply.click();
       await status.getByText('План импортирован.',{exact:true}).waitFor();
@@ -432,8 +432,8 @@ async function main() {
     await openDetails(other,'#weekly-management');
     await other.locator('#weekly-goals-input button[aria-label="Удалить цель"]').click();
     const activeIds=await other.evaluate(()=>[...Hybrid.activeExerciseIds].sort());
-    const exercises = [['barbell-snatch','skill'],['zercher-squat','lower'],['bench','upper'],['farmer','capacity'],
-      ['burpee','anaerobic'],['run','endurance']];
+    const exercises = [['barbell-snatch','skill'],['trap-bar-deadlift','lower'],['bench','upper'],['trap-bar-farmer-carry','capacity'],
+      ['interval-run','anaerobic'],['run','endurance']];
     for (const [id, block] of exercises) {
       await other.locator('#weekly-add').click();
       const entry = other.locator('.weekly-goal-input').last();

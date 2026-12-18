@@ -454,3 +454,51 @@ const noSignature=structuredClone(historical);
 noSignature.intervalRuns[0].results[11].status='skipped';
 assert.equal(historicalFacts(noSignature).at(-1).values.calculatedActiveMs,29941);
 console.log('PASS: historical interval evidence, one-second boundary, manual overrides, raw data, and unified export.');
+
+{
+ const id='trap-bar-farmer-carry';
+ const carry=w('2026-12-07',sec('capacity',
+  ex('farmer',[{weightKg:50,distanceM:80,weightBasis:'perImplement'}],{recording:h.recording.defaults.farmer}),
+  ex(id,[{weightKg:100,distanceM:40,weightBasis:'total'}],{recording:h.recording.defaults[id]})));
+ assert.equal(h.simpleStats.exercise([carry],id,{period:'all',end:carry.date})[0].metrics.carryVolume,4000);
+ const carryGoal={block:'capacity',exerciseId:id,metric:'distanceM',target:40,intensity:{basis:'total',weightKg:100}};
+ const carryFact=h.weeklyPlan.summarize(carry.date,{plannedSessions:1,goals:[carryGoal]},[carry],[]).goals[0];
+ assert.equal(carryFact.onTarget.fact,40);
+ assert.equal(carryFact.intensityVolumes.exact,40);
+ assert.equal(progress([carry],{block:'capacity',exerciseId:id,metric:'weight',period:'all',end:carry.date}).points[0].value,100);
+
+ const session=(date,count,restMs)=>{
+  const phases=[],results=[];
+  for(let round=1;round<=count;round++){
+   for(const kind of round===count?['work']:['work','rest']){
+    const durationMs=kind==='work'?30000:restMs,id=String(phases.length);
+    phases.push({id,kind,durationMs,exerciseId:'interval-run',exerciseIndex:0,round,...(kind==='work'?{restMs}:{})});
+    results.push({phaseId:id,durationMs,status:'completed'});
+   }
+  }
+  return {...w(date,sec('anaerobic')),intervalVersion:1,intervalRuns:[{id:date,status:'finished',phases,results}]};
+ };
+ const eight=session('2026-12-07',8,60000),other=session('2026-12-08',2,15000),ten=session('2026-12-09',10,60000);
+ const goal={block:'anaerobic',exerciseId:'interval-run',metric:'activeMs',target:300000,intensity:{workMs:30000,restMs:60000}};
+ const continuous={block:'endurance',exerciseId:'run',mode:'treadmill',metric:'distanceM',target:5000};
+ const revision={status:'approved',plannedSessions:2,goals:[goal,continuous]};
+ const summary=h.weeklyPlan.summarize(eight.date,revision,[eight,other],[]);
+ assert.equal(summary.goals[0].onTarget.fact,240000);
+ assert.equal(summary.goals[0].onTarget.percent,80);
+ assert.equal(summary.goals[0].intensityVolumes.different,60000);
+ assert.equal(summary.goals[1].fact,0);
+ assert.equal(h.weeklyPlan.completedGoals(summary.goals).fact,0);
+ const mixed=[eight,other,ten,{...run,date:ten.date}];
+ for(const metric of ['activeMs','rounds']){
+  const result=progress(mixed,{exerciseId:goal.exerciseId,block:goal.block,metric,period:'all',end:ten.date,allSeries:true});
+  assert.deepEqual(Array.from(result.metrics,m=>m.id),['activeMs','rounds']);
+  assert.equal(result.allSeries.length,2);
+  assert.deepEqual(Array.from(result.allSeries.find(s=>s.points.length===2).points,p=>p.value),
+   metric==='activeMs'?[240000,300000]:[8,10]);
+ }
+ const report=h.analyticsExport.build({history:mixed,plans:[]},ten.date,'2026-12-09T12:00:00Z');
+ assert.equal(report.intervalPhases.length,20);
+ assert(report.intervalPhases.every(phase=>!('loadKg' in phase)&&!('reps' in phase)));
+ assert.equal(h.simpleStats.frequency(mixed,ten.date).get('interval-run').count28,3);
+ console.log('PASS: independent trap-bar carry, work/rest qualification, comparable rounds and isolated running export.');
+}

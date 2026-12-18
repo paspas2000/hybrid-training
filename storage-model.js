@@ -289,9 +289,10 @@
       if (goal.mode === 'treadmill' ? goal.exerciseId !== 'run' : !goal.mode.startsWith('journal:')) fail('режим цели');
     } else if (goal.mode !== undefined) fail('режим цели');
     const target = goal.intensity;
+    if (goal.exerciseId === 'interval-run' && !target) fail('укажи протокол работы и отдыха');
     if (target === undefined) return;
     if (goal.block === 'anaerobic') {
-      fields(target, ['workMs', 'restMs'], ['weightKg']);
+      fields(target, ['workMs', 'restMs'], goal.exerciseId === 'interval-run' ? [] : ['weightKg']);
       integer(target.workMs, 1);
       duration(target.restMs);
       if (target.weightKg !== undefined) number(target.weightKg);
@@ -300,7 +301,8 @@
       number(target.speedKmh, Number.EPSILON);
     } else {
       fields(target, ['weightKg', 'basis']);
-      member(target.basis, goal.block === 'capacity' ? ['implement'] : ['total', 'implement', 'added']);
+      member(target.basis, goal.exerciseId === 'trap-bar-farmer-carry' ? ['total'] :
+        goal.block === 'capacity' ? ['implement'] : ['total', 'implement', 'added']);
       number(target.weightKg);
     }
   }

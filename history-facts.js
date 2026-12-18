@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const { sections, model, catalogGroupsForExercise } = Hybrid;
+  const { sections, model } = Hybrid;
 
   function groupMembers(workout, group) {
     const members = workout.sections.flatMap((section, index) =>
@@ -32,14 +32,14 @@
 
   function historyBlockId(workout, id, exercise) {
     if (id === 'strength' || id === 'capacity' && (workout.legacyLayout === 'four' || workout.legacyBlockLayout)) {
-      const mapped = catalogGroupsForExercise(exercise?.exerciseId)[0]?.sectionId;
+      const mapped = Hybrid.journalBlock(exercise?.exerciseId);
       return (id === 'strength' ? ['lower', 'upper'] : ['capacity', 'anaerobic']).includes(mapped) ? mapped : null;
     }
     return sections.some(section => section.id === id) ? id : null;
   }
 
   function historyFacts(workout) {
-    const ids = new Set(), measured = new Map(), performed = new Set();
+    const ids = new Set(), measured = new Map(), performed = new Set(), intervals = new Map();
     const noteBlock = (id, exercise) => {
       if (id) performed.add(id);
       const mapped = historyBlockId(workout, id, exercise);
@@ -64,6 +64,14 @@
     if (workout.intervalRuns?.length || workout.runningRuns?.length) for (const fact of trainingFacts(workout)) {
       if (fact.source === 'interval' && fact.phase.kind === 'work' && fact.result.status !== 'open' && fact.values.activeMs > 0) {
         noteBlock(fact.block);
+        if (fact.exerciseId === 'interval-run') {
+          const work = fact.phase.durationMs, rest = fact.scheduledRestMs;
+          const key = JSON.stringify([work, rest]);
+          const item = intervals.get(key) ?? {work, rest, activeMs:0, rounds:0};
+          item.activeMs += fact.values.calculatedActiveMs;
+          item.rounds += fact.values.rounds;
+          intervals.set(key, item);
+        }
       } else if (fact.source === 'running' && (fact.values.activeMs !== null || fact.values.distanceM !== null)) {
         noteBlock(fact.block);
       }
@@ -75,7 +83,7 @@
     const total = lifecycle ? (totalIncomplete && lifecycle.elapsedMs === 0 ? null : lifecycle.elapsedMs / 1000)
       : !overlapping && measured.size && [...performed].every(id => measured.has(id))
       ? [...measured.values()].reduce((sum, time) => sum + time, 0) : null;
-    return { blocks: sections.filter(section => ids.has(section.id)), total, totalIncomplete, measured };
+    return { blocks: sections.filter(section => ids.has(section.id)), total, totalIncomplete, measured, intervals:[...intervals.values()] };
   }
 
   function onlyUnconfirmedTiming(workout) {

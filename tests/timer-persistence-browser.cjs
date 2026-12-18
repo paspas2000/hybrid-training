@@ -137,7 +137,7 @@ async function main() {
             sectionTiming: { anaerobic: { elapsedSec: 30 }, endurance: { elapsedSec: 60 } }
           };
           if (confirmed) workout.sections.find(section => section.id === 'endurance').exercises.push({
-            id: 'run', exerciseId: 'treadmill', name: 'Бег', note: '',
+            id: 'run', exerciseId: 'run', name: 'Бег', note: '',
             records: [{ id: 'result', distanceM: 200, durationSec: 60 }]
           });
           return Hybrid.model.validate(workout, true);

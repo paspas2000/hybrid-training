@@ -145,7 +145,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await open('skill');
   assert.equal((await db()).draft.lifecycle.activeBlock, 'lower');
   await add('barbell-snatch', 'Рывок штанги');
-  await add(muscle, 'Выход силой');
+  await add('clean-and-jerk','Взятие и толчок штанги');
   await beginEntry(page);
   assert.equal((await db()).draft.lifecycle.activeBlock, 'skill');
   await page.locator('#compact-exercise').selectOption({ label: '1. Рывок штанги' });
@@ -160,15 +160,6 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await field('weightKg').fill('52.5');
   await screenshot('03-a-attempts');
 
-  await page.locator('#compact-exercise').selectOption({ label: '2. Выход силой' });
-  assert.match(await page.locator('#workout-previous').textContent(), /8 кг · 2 повт/);
-  assert.equal(await field('weightKg').count(), 0);
-  assert.equal(await field('addedWeightKg').inputValue(), '');
-  await writeResult(page, { reps: 3 });
-  await writeResult(page, { reps: 2, addedWeightKg: 5 });
-  const muscleSets = await expectRecords('skill', muscle, 2);
-  assert.equal(muscleSets[0].weightKg, undefined);
-  assert.equal(Number(muscleSets[1].addedWeightKg), 5);
   assert.deepEqual((await db()).history[0], historical);
   await screenshot('04-a-muscle-up');
 
@@ -182,22 +173,16 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await screenshot('06-c-bodyweight');
 
   await open('capacity');
-  await add('farmer', 'Фермерская прогулка');
-  await add('suitcase-carry', 'Перенос в одной руке');
+  await add('trap-bar-farmer-carry', 'Фермерская прогулка с трэп-грифом');
   await beginEntry(page);
-  await writeResult(page, { weightKg: 19, distanceM: 73 });
-  const suitcase = await expectRecords('capacity', 'suitcase-carry', 1);
-  assert.equal(Number(suitcase[0].distanceM), 73);
-  await page.locator('#compact-exercise').selectOption({ label: '1. Фермерская прогулка' });
-  await writeResult(page, { weightKg: 27.5, distanceM: 85 });
-  const farmer = await expectRecords('capacity', 'farmer', 1);
-  assert.equal(Number(farmer[0].distanceM), 85);
-  assert.equal(farmer[0].weightBasis, 'perImplement');
-  assert.match(await page.locator('.log-table').first().textContent(), /2 × 27,5 кг/);
-  await screenshot('07-d-carry');
-  await page.locator('#compact-exercise').selectOption({ label: '2. Перенос в одной руке' });
-  assert.match(await page.locator('.log-table').last().textContent(), /19 кг/);
+  assert.equal(await field('weightKg').inputValue(),'');
+  await writeResult(page, { weightKg: 100, distanceM: 40 });
+  const farmer = await expectRecords('capacity', 'trap-bar-farmer-carry', 1);
+  assert.equal(Number(farmer[0].distanceM), 40);
+  assert.equal(farmer[0].weightBasis, 'total');
+  assert.match(await page.locator('.log-table').first().textContent(), /100 кг/);
   assert.doesNotMatch(await page.locator('.log-table').last().textContent(), /2 ×/);
+  await screenshot('07-d-carry');
 
   await page.locator('#finish-block').click();
   await waitForAsync(page, async () => !(await Hybrid.db.read()).draft.lifecycle.activeBlock);
@@ -249,8 +234,10 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await page.locator('#record-close').click();
 
   await page.locator('[data-view=data]').click();
-  await openDetails(page,'#library-settings-panel');await page.locator('#profile-exercise').selectOption(muscle);
-  assert(await page.getByText('Запись: повторения с собственным весом и опциональным отягощением.', { exact: true }).isVisible());
+  await openDetails(page,'#library-settings-panel');
+  assert.equal(await page.locator('#profile-exercise option').evaluateAll((opts,id)=>opts.some(o=>o.value===id),muscle),false);
+  await page.locator('#profile-exercise').selectOption('trap-bar-farmer-carry');
+  assert(await page.getByText('Укажи общий вес вместе с трэп-грифом.', { exact: true }).isVisible());
   assert.equal(await page.locator('#profile-form #recording-type').count(), 0);
   await page.locator('[data-view=today]').click();
   if (!await page.locator('#block-workspace').isVisible()) await open('lower');

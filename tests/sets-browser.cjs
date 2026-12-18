@@ -26,7 +26,7 @@ const persisted=(await page.evaluate(()=>Hybrid.db.read())).draft.sections.find(
 assert.equal(persisted.length,1);
 assert.notEqual(persisted[0].id,deletedId);
 
-await open('lower');await add('Становая тяга');await beginEntry(page);
+await open('lower');await add('Тяга трэп-грифа');await beginEntry(page);
 assert.equal(await page.locator('#compact-group [data-field=sets]').inputValue(),'1');
 await writeResult(page,{weightKg:80,reps:10,sets:3});
 await copyLast();
@@ -52,7 +52,7 @@ let data=await page.evaluate(()=>Hybrid.db.read()),w=data.history[0];
 assert.equal(w.sections[1].exercises[0].records.length,2);
 assert.equal(w.sections[1].exercises[0].records[0].sets,3);
 assert.equal(w.sections[0].exercises[0].records[0].attempts,undefined);
-let stats=await page.evaluate(async()=>Hybrid.simpleStats.exercise((await Hybrid.db.read()).history,'deadlift',{period:'all'}));assert.equal(stats[0].metrics.setsCount,5);assert.equal(stats[0].metrics.repsSum,40);
+let stats=await page.evaluate(async()=>Hybrid.simpleStats.exercise((await Hybrid.db.read()).history,'trap-bar-deadlift',{period:'all'}));assert.equal(stats[0].metrics.setsCount,5);assert.equal(stats[0].metrics.repsSum,40);
 const workoutCard=page.locator('.history-card[data-workout="'+w.id+'"]');
 await workoutCard.locator('summary').click();
 await workoutCard.getByRole('button',{name:'Редактировать',exact:true}).click();await page.locator('#workout-date').fill('2026-10-29');await open('lower');await openRecord(page,rows.first());await setCount.fill('4');await editor.locator('#record-save').click();await page.locator('#finish').click();await page.waitForFunction(()=>!document.querySelector('#history-view').hidden);data=await page.evaluate(()=>Hybrid.db.read());assert.equal(data.history.length,1);assert.equal(data.history[0].id,w.id);assert.equal(data.history[0].date,'2026-10-29');assert.equal(data.history[0].sections[1].exercises[0].records[0].sets,4);
@@ -70,6 +70,6 @@ assert(await editor.locator('#record-confirm').isVisible());
 await editor.locator('#record-close').click();
 data=await page.evaluate(()=>Hybrid.db.read());
 assert.deepEqual(data.draft.sections[1].exercises[0].records.map(record=>record.pending),[true,true]);
-assert.equal(await page.evaluate(async()=>Hybrid.simpleStats.exercise([(await Hybrid.db.read()).draft],'deadlift',{period:'all'}).length),0);
+assert.equal(await page.evaluate(async()=>Hybrid.simpleStats.exercise([(await Hybrid.db.read()).draft],'trap-bar-deadlift',{period:'all'}).length),0);
 assert.equal(await page.getByRole('button',{name:'Взять прошлый подход',exact:true}).count(),0);assert.equal(await page.locator('#group-list input').count(),0);await page.locator('.exercise-title .exercise-settings > summary').click();assert.equal(await page.getByRole('button',{name:'Копировать',exact:true}).count(),1);assert.equal(errors.length,0,errors.join('\n'));console.log('PASS: power records without attempt/type selectors; grouped strength entry/copy/reload, invalid count blocked, actual totals, history/date editing, backup v6 restore, repeated plans remain pending and mobile layout.');
 }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});
