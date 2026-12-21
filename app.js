@@ -52,7 +52,7 @@ function renderLibrarySettings(){const root=$('#personalization');if(!root)retur
  function renderEditor(){editor.replaceChildren();if(!select.value)return;const p=allProfiles().find(p=>p.id===select.value),def=definition(p.id,p.name),form=document.createElement('form');form.id='profile-form';
  const status=selectControl('Видимость',[['main','Активное'],['hidden','Скрытое']],p.status==='hidden'?'hidden':'main');status.input.id='profile-status';form.append(status.wrap);
  const recordingHint={
-  'interval-run':'Активное время и раунды по таймеру.',
+  'interval-run':'Ускорения или интервальный таймер.',
   'trap-bar-farmer-carry':'Укажи суммарный вес всех переносимых снарядов.',
   'trap-bar-deadlift':'Укажи общий вес вместе с трэп-грифом.',
   [Hybrid.muscleUpId]:'Успешные повторения и дополнительный вес при наличии.',
@@ -545,7 +545,11 @@ function updateIntervalEdit(fact,key,value){
  if(!ready||busy||writeBlocked||!editingWorkoutId)return false;
  const {run,phase,result,linkedRecords}=fact;
  const assign=(object,field,next)=>{if(next===undefined)delete object[field];else object[field]=next};
- if(key==='status'||key==='durationMs'){
+ if(key==='speeds'){
+  assign(phase,'speeds',value);
+ }else if(key==='restDurationMs'){
+  assign(fact.restResult,'correction',value===undefined?undefined:{durationMs:Math.round(value*1000)});
+ }else if(key==='status'||key==='durationMs'){
   const correction={...result.correction};
   assign(correction,key,key==='durationMs'&&value!==undefined?Math.round(value*1000):value);
   assign(result,'correction',Object.keys(correction).length?correction:undefined);
@@ -592,11 +596,47 @@ function renderIntervalEdit(){
   nameFor:intervalName,profileFor:intervalMeasurementProfile,update:updateIntervalEdit,el
  });
 }
+const entryMode=$('#interval-entry-mode');
+const modeKey='hybrid:interval-entry:'+new URL('.',location.href).pathname;
+try{if(localStorage.getItem(modeKey)==='timer')entryMode.value='timer'}catch{}
+entryMode.onchange=()=>{
+ try{localStorage.setItem(modeKey,entryMode.value)}catch{}
+ renderToday();
+};
+function showIntervalEntry(){
+ const visible=currentBlock==='anaerobic'&&!!ready;
+ const run=draft.intervalRuns?.at(-1);
+ const locked=run&&run.status!=='finished';
+ const timer=locked||entryMode.value==='timer';
+ $('#interval-entry').hidden=!visible||!!locked||!!editingWorkoutId;
+ $('#sprint-form').hidden=!!timer;
+ $('#block-workspace').toggleAttribute('data-sprints',visible&&!timer&&!editingWorkoutId);
+ return visible&&timer&&!editingWorkoutId&&supportsTimers();
+}
+$('#sprint-form').onsubmit=event=>{
+ event.preventDefault();
+ if(!ready||busy||writeBlocked||editingWorkoutId||needsTimerRecovery()||currentBlock!=='anaerobic')return;
+ if(!Hybrid.catalogExerciseIds('anaerobic',catalog).includes('interval-run'))return toast('Упражнение скрыто в каталоге.');
+ const section=intervalSection(), input=$('#sprint-reps');
+ let exercise=section.exercises.find(item=>item.exerciseId==='interval-run'&&!item.groupId&&item.recording?.type==='repetitions');
+ if(!exercise){
+  if(count(draft)>=100)return toast('Максимум 100 упражнений.');
+  exercise={id:uid(),exerciseId:'interval-run',name:intervalName('interval-run'),variant:'Ускорения',
+   note:'',recording:Hybrid.recording.create('repetitions',{equipment:'bodyweight'}),records:[]};
+  section.exercises.push(exercise);
+  ensureDraftOrder();
+ }
+ if(exercise.records.length>=500)return toast('Максимум 500 записей.');
+ exercise.records.push(makeRecord({reps:input.valueAsNumber}));
+ input.value='';
+ saveDraft();
+ renderToday();
+};
 const intervalUI=Hybrid.createIntervalView({
  read:Hybrid.intervals.read,
  command:Hybrid.intervals.command,
  snapshot:()=>({
-  visible:currentBlock==='anaerobic'&&!!ready&&!editingWorkoutId&&supportsTimers(),
+  visible:showIntervalEntry(),
   enabled:!!ready&&!busy&&!writeBlocked,
   waiting:busy&&!!ready,
   run:!editingWorkoutId?draft.intervalRuns?.at(-1):null,
@@ -689,7 +729,7 @@ function plural(n,words){return words[n%10===1&&n%100!==11?0:n%10>=2&&n%10<=4&&(
 // The timer owns one exercise even if it runs several series without journal rows.
 function draftExerciseCount(){
  const runningIntervals=draft.intervalRuns?.some(run=>run.phases.some(phase=>phase.kind==='work'&&phase.exerciseId==='interval-run'));
- return count(draft)+(runningIntervals?1:0);
+ return count(draft)+(runningIntervals&&!intervalSection().exercises.some(e=>e.exerciseId==='interval-run')?1:0);
 }
 function updateTotal(){const n=draftExerciseCount(),editing=!!editingWorkoutId;$('#exercise-total').textContent=n+' '+plural(n,['упражнение','упражнения','упражнений']);$('#finish').disabled=!ready||busy||!!compactEntries.get(draft)?.saving||(!editing&&needsTimerRecovery())||(!n&&!(draft.groups||[]).length&&!Hybrid.timing.has(draft));$('#finish').toggleAttribute('data-editing',editing);$('#finish').textContent=editing?'Сохранить изменения':'Завершить тренировку';$('#clear-draft').textContent=editing?'Отменить редактирование':'Очистить черновик';$('#clear-draft').disabled=!ready||busy||(editing?false:empty(draft))}
 function setBusy(v,intervalEvents){
@@ -733,13 +773,13 @@ function setBusy(v,intervalEvents){
  if(locked){
   $('#training-dock').disabled=true;
   document.querySelectorAll('#today-view input,#today-view textarea,#today-view select,#today-view button,#data-view button:not(#weekly-export,#weekly-export-all,#analytics-export),#import-file,#confirm-import').forEach(e=>{
-   if(!e.closest('#interval-workspace,#running-workspace'))e.disabled=true;
+   if(!e.closest('#interval-entry,#interval-workspace,#running-workspace'))e.disabled=true;
   });
   if(workoutTimer?.interval||!ready)intervalUI.refresh();
   runningUI.refresh();
  }else{
   document.querySelectorAll('#today-view button,#data-view button:not(#weekly-export,#weekly-export-all,#analytics-export),#confirm-import').forEach(e=>{
-   if(!e.closest('#interval-workspace,#running-workspace'))e.disabled=false;
+   if(!e.closest('#interval-entry,#interval-workspace,#running-workspace'))e.disabled=false;
   });
   renderToday();renderTemplates();
   $('#workout-date').disabled=false;$('#workout-note').disabled=false;$('#import-file').disabled=false;
@@ -1024,6 +1064,7 @@ function recordDistanceInKm(exercise,def){
  return (exercise.recording?.distanceUnit||def.distanceUnit)==='km';
 }
 function recordCaption(exercise,def,key,record){
+ if(key==='reps'&&exercise.exerciseId==='interval-run')return 'Ускорения';
  if(key==='reps'&&Hybrid.powerReps(exercise.exerciseId))return 'Успешные повторы';
  if(key==='sets')return 'Подходов';
  if(key==='durationSec')return 'Время';
@@ -1413,6 +1454,8 @@ function syncVisualViewport(){
 }
 
 function validateLogRecord(exercise,record){
+ if(exercise.exerciseId==='interval-run'&&exercise.recording?.type==='repetitions'&&!(Number(record.reps)>0))
+  return 'Укажи число ускорений.';
  if(Hybrid.powerReps(exercise.exerciseId)&&currentBlock==='skill'){
   if(!(Number(record.reps)>0))return 'Укажи число успешных повторений.';
   if(exercise.exerciseId===Hybrid.explosiveLiftId&&record.weightKg==null)return 'Укажи общий вес штанги.';
@@ -1816,7 +1859,7 @@ function editWorkout(workout){
  if(editingWorkoutId===workout.id){switchView('today');return}
  if(editingWorkoutId&&!confirm('Отменить текущее редактирование и открыть другую тренировку?'))return;
  if(!editingWorkoutId)editingOriginalDraft=draft;editingWorkoutId=workout.id;editingBase=clone(workout);draft=clone(workout);
- if(workout.intervalRuns?.length)currentBlock='anaerobic';
+ if(workout.intervalRuns?.length||intervalSection()?.exercises.some(e=>e.exerciseId==='interval-run'))currentBlock='anaerobic';
  saveDraft();renderToday();switchView('today');$('#save-state').textContent='Редактирование истории';
  if($('#interval-edit').hidden)toast('Редактируй и нажми «Сохранить изменения». Черновик сохранён отдельно.')
 }
@@ -1831,7 +1874,7 @@ async function finish(){
  if(!ready||busy||compactEntries.get(draft)?.saving||(!count(draft)&&!(draft.groups||[]).length&&!Hybrid.timing.has(draft)))return;
  if(!editingWorkoutId&&(needsTimerRecovery()||guardTimerClock()))return;
  const invalid=[...document.querySelectorAll('#today-view input:not(#interval-edit[hidden] input)')]
-  .find(input=>!input.closest('.pending-record,#compact-entry,#interval-workspace,#running-workspace')&&!input.checkValidity());
+  .find(input=>!input.closest('.pending-record,#compact-entry,#interval-entry,#interval-workspace,#running-workspace')&&!input.checkValidity());
  if(invalid){const details=invalid.closest('#interval-edit details');if(details)details.open=true;invalid.reportValidity();return}
  if(!editingWorkoutId&&draft.runningVersion===1&&runningUI.hasEdits(draft.runningRuns.at(-1))&&
     !confirm('Завершить тренировку без несохранённых поправок к пробежке?'))return;
@@ -2024,7 +2067,7 @@ async function applyStorageUpgrade() {
    storageError(error);
   } else if (!db.version()&&!writeBlocked) {
    try {
-    await db.open({protocol:8});
+    await db.open({protocol:9});
     const data=await db.read();
     if(!adoptLoadedState(data))return;
    } catch(openError) { storageError(openError); }
@@ -2202,7 +2245,7 @@ window.visualViewport?.addEventListener('scroll',syncVisualViewport);
 document.addEventListener('focusin',syncVisualViewport);
 document.addEventListener('focusout',()=>requestAnimationFrame(syncVisualViewport));
 
-setBusy(true);renderToday();db.open({protocol:8}).then(async()=>{let data=await db.read();const older=[...data.history,data.draft].filter(w=>w&&![2,3].includes(w.schemaVersion));
+setBusy(true);renderToday();db.open({protocol:9}).then(async()=>{let data=await db.read();const older=[...data.history,data.draft].filter(w=>w&&![2,3].includes(w.schemaVersion));
 if(older.length){
  if(!editableSnapshot(data))return;
  if(db.version()!==2||older.some(w=>w.schemaVersion!==undefined&&w.schemaVersion!==1))throw Error('Версия записи не поддерживается.');

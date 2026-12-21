@@ -131,6 +131,8 @@
     const key = fact.exerciseId === 'interval-run' && !ambiguous
       ? [phase.kind === 'work' ? phase.durationMs : null, fact.scheduledRestMs, standard]
       : [protocol, standard];
+    const speeds = phase.speeds;
+    if (speeds) key.push(speeds.workSpeedKmh,speeds.restSpeedKmh);
     if (mergedRest) key.push('merged-rest', phase.durationMs);
     const durationMs = result.correction?.durationMs ?? result.durationMs;
     if (control) key.push(phase.round ?? phase.id, durationMs, status, loadKg);
@@ -140,6 +142,7 @@
       .map(([, , work, rest]) => [JSON.stringify([work, rest]), 'работа ' + seconds(work) + ' · отдых ' +
         (typeof rest === 'number' ? seconds(rest) : '—')]));
     const label = 'Интервалы · ' + [...protocols.values()].join(' / ') +
+      (speeds ? ' · ' + speeds.workSpeedKmh + ' / ' + speeds.restSpeedKmh + ' км/ч' : '') +
       (mergedRest ? ' · отдых со сменой ' + seconds(phase.durationMs) : '') +
       (control ? ' · раунд ' + (phase.round ?? '—') + ' · ' + seconds(durationMs) +
         (loadKg === null ? '' : ' · ' + loadKg + ' кг') : '');
@@ -168,7 +171,19 @@
   function progress(history, options = {}) {
     const { block='skill', exerciseId='', period='rolling28', references=[] } = options;
     let metrics = (definitions[block] || []).map(([id,label,unit,kind='result']) => ({id,label,unit,kind}));
-    if (exerciseId === 'interval-run') metrics = metrics.filter(item => ['activeMs','rounds'].includes(item.id));
+    if (exerciseId === 'interval-run') {
+      metrics = metrics.filter(item => ['activeMs','rounds'].includes(item.id));
+      for (const [id,label,unit,kind='result'] of [
+        ['restMs','Восстановление','мс'], ['totalMs','Работа и восстановление','мс'],
+        ['distance','Дистанция · оценка','м'], ['workDistanceM','Работа · оценка','м'],
+        ['restDistanceM','Восстановление · оценка','м'], ['speed','Средняя скорость · оценка','км/ч'],
+        ['reps','Ускорения за тренировку','повт.'], ['weeklyReps','Ускорения за неделю','повт.','load']
+      ]) metrics.push({id,label,unit,kind});
+      if (!options.metric && history.some(w=>w.sections?.some(s=>s.exercises.some(e=>
+          e.exerciseId === exerciseId && e.recording?.type === 'repetitions')))) {
+        metrics.unshift(...metrics.splice(-2));
+      }
+    }
     if (block === 'skill') metrics = h.powerReps(exerciseId)
       ? metrics.filter(item => item.id === 'reps' || item.kind === 'load' ||
           exerciseId === h.explosiveLiftId && item.id === 'weight')
@@ -195,7 +210,7 @@
       if (!options.allSeries && key !== protocols.keys().next().value && key !== options.protocol) return;
       if (!pointsByProtocol.has(key)) pointsByProtocol.set(key,new Map());
       const points = pointsByProtocol.get(key);
-      const weekly = metric === 'weeklyDistance' || metric === 'weeklyActiveMs';
+      const weekly = metric === 'weeklyReps' || metric === 'weeklyDistance' || metric === 'weeklyActiveMs';
       const date = weekly ? wp.weekStart(fact.date) : fact.date;
       const workoutId = weekly ? undefined : fact.workoutId;
       const sourceId = individual ? fact.sourceId : undefined;
@@ -231,6 +246,16 @@
         if (block === 'endurance') {
           add(fact,runningSeries(fact,metric),{value:runValue(fact,metric)},
             {individual:metric!=='weeklyDistance' && metric!=='weeklyActiveMs'});
+          continue;
+        }
+        if (exerciseId === 'interval-run') {
+          if (fact.mode === 'sprints' && ['reps','weeklyReps'].includes(metric) && fact.values.reps != null)
+            add(fact,{key:['sprints'],label:'Ускорения'},{value:fact.values.reps});
+          if (!fact.estimate || fact.result.status === 'open') continue;
+          const estimate = fact.estimate;
+          const value = metric === 'rounds' ? fact.values.rounds : estimate[metric === 'distance' ? 'distanceM' : metric];
+          if (value != null) add(fact,intervalSeries(fact,false),metric === 'speed'
+            ? {value,numerator:estimate.distanceM * 3600,denominator:estimate.totalMs,observations:1} : {value});
           continue;
         }
         if (fact.source === 'interval') {
@@ -295,6 +320,7 @@
     const protocol = protocols.has(options.protocol) ? options.protocol : protocols.keys().next().value ?? null;
     const seriesPoints = key => Array.from(pointsByProtocol.get(key)?.values() ?? [], point => {
       const value = !point.observations || ['volume','workingVolume'].includes(metric) && point.unknown ? null :
+        metric==='speed' && point.denominator ? point.numerator / point.denominator :
         metric==='successRate' ? point.numerator / point.denominator * 100 : point.maximum ? point.max : point.sum;
       return { date:point.date,value,workoutId:point.workoutId,sourceId:point.sourceId,observations:point.observations,
         ...(point.loadsKg ? { loadsKg:[...point.loadsKg] } : {}),

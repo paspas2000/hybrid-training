@@ -162,9 +162,10 @@
    if(facts.intervals.length){
     const item=el('div','','history-item');
     item.append(el('strong',intervalName));
-    for(const {work,rest,activeMs,rounds} of facts.intervals){
+    for(const {work,rest,activeMs,rounds,speeds,estimate} of facts.intervals){
      item.append(el('p','Работа '+fmt(work/1000)+' с · отдых '+(rest===null?'—':fmt(rest/1000)+' с')+
       ' · активное время '+fmt(activeMs/1000)+' с · завершено раундов '+rounds));
+     if(speeds)item.append(el('p',speeds.workSpeedKmh+' / '+speeds.restSpeedKmh+' км/ч · '+Hybrid.historyFacts.intervalText(estimate,fmt)));
     }
     append('anaerobic',item);
    }
@@ -240,7 +241,7 @@
     workoutByCard.set(card,w);
     const date=el('time',dateLabel(w.date),'history-date');date.dateTime=w.date;
     head.append(date,historySignature(facts.blocks));
-    const exerciseCount=count(w)+Number(facts.intervals.length>0);
+    const exerciseCount=count(w)+Number(facts.intervals.length>0&&!w.sections.some(s=>s.exercises.some(e=>e.exerciseId==='interval-run')));
     const details=exerciseCount+' '+plural(exerciseCount,['упражнение','упражнения','упражнений']);
     const time=facts.total===null?'':(facts.totalIncomplete?'Учтённое время ':'')+model.formatDuration(facts.total);
     head.append(el('span',details+(time?' · '+time:''),'history-meta'));

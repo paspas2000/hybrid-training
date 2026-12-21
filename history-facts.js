@@ -66,10 +66,15 @@
         noteBlock(fact.block);
         if (fact.exerciseId === 'interval-run') {
           const work = fact.phase.durationMs, rest = fact.scheduledRestMs;
-          const key = JSON.stringify([work, rest]);
+          const speeds = fact.phase.speeds;
+          const key = JSON.stringify([work, rest, speeds?.workSpeedKmh, speeds?.restSpeedKmh]);
           const item = intervals.get(key) ?? {work, rest, activeMs:0, rounds:0};
           item.activeMs += fact.values.calculatedActiveMs;
           item.rounds += fact.values.rounds;
+          if (speeds) {
+            item.speeds = speeds;
+            item.estimate = intervalEstimate(item.activeMs, (item.estimate?.restMs ?? 0) + fact.estimate.restMs, speeds);
+          }
           intervals.set(key, item);
         }
       } else if (fact.source === 'running' && (fact.values.activeMs !== null || fact.values.distanceM !== null)) {
@@ -232,6 +237,23 @@
     return known.size === 1 ? known.values().next().value : known.size ? null : fallback;
   }
 
+  function intervalEstimate(activeMs, restMs, speeds) {
+    const totalMs = activeMs + restMs;
+    const workDistanceM = speeds ? speeds.workSpeedKmh * activeMs / 3600 : null;
+    const restDistanceM = speeds ? speeds.restSpeedKmh * restMs / 3600 : null;
+    const distanceM = speeds ? workDistanceM + restDistanceM : null;
+    return {activeMs, restMs, totalMs, workDistanceM, restDistanceM, distanceM,
+      speed: speeds && totalMs ? distanceM * 3600 / totalMs : null};
+  }
+
+  function intervalText(estimate, fmt) {
+    const {restMs,totalMs,workDistanceM,restDistanceM,distanceM,speed} = estimate;
+    return 'Восстановление ' + fmt(restMs/1000) + ' с · всего ' + fmt(totalMs/1000) + ' с' +
+      (distanceM === null ? '' : ' · Оценка без разгона и торможения · работа ' + fmt(workDistanceM) +
+        ' м · отдых ' + fmt(restDistanceM) + ' м · всего ' + fmt(distanceM) + ' м' +
+        (speed === null ? '' : ' · средняя ' + fmt(speed) + ' км/ч'));
+  }
+
   function* trainingFacts(workout) {
     const base = { workoutId: workout.id, date: workout.date };
     const phases = new Map();
@@ -252,7 +274,9 @@
       }));
       const results = [...run.results];
       if (workout.intervalVersion === 1 && run.openElapsedMs > 0) {
-        results.push({ phaseId: run.phaseId, durationMs: run.openElapsedMs, status: 'open' });
+        const open = { phaseId: run.phaseId, durationMs: run.openElapsedMs, status: 'open' };
+        results.push(open);
+        byResult.set(open.phaseId, open);
       }
       for (const result of results) {
         const phase = byId.get(result.phaseId);
@@ -279,6 +303,12 @@
           values: phase.kind === 'work' ? { activeMs: result.durationMs, rounds: Number(status === 'completed'),
             calculatedActiveMs: result.correction ? result.correction.durationMs ?? result.durationMs : automaticActiveMs,
             ...(reps !== null ? { reps } : {}) } : {} };
+        if (fact.exerciseId === 'interval-run' && phase.kind === 'work') {
+          fact.mode = 'timer';
+          fact.restResult = info.rest && byResult.get(info.rest.id);
+          const restMs = fact.restResult?.correction?.durationMs ?? fact.restResult?.durationMs ?? 0;
+          fact.estimate = intervalEstimate(fact.values.calculatedActiveMs, restMs, phase.speeds);
+        }
         if (link && phase.kind === 'work') phases.set(link, fact);
         yield fact;
       }
@@ -316,12 +346,13 @@
         yield { ...base, source: 'journal', sourceId: record.id ?? JSON.stringify([section.id, exerciseIndex, index]),
           block, exerciseId: exercise.exerciseId, exerciseEntryId: exercise.id ?? exerciseIndex, exercise, record, linked, ...measured, values,
           missingFields: exercise.recording ? Hybrid.recording.fields(exercise.recording).filter(key => amount(record[key]) === null) : [],
-          mode: block === 'endurance' ? 'journal:' + (exercise.variant || '') : exercise.variant || null, variant: exercise.variant ?? null, profile: exercise.recording ?? null,
+          mode: exercise.exerciseId === 'interval-run' && exercise.recording?.type === 'repetitions' && !linked
+            ? 'sprints' : block === 'endurance' ? 'journal:' + (exercise.variant || '') : exercise.variant || null, variant: exercise.variant ?? null, profile: exercise.recording ?? null,
           units: { weight: 'kg', distanceM: 'm', activeMs: 'ms', reps: 'count', speed: 'km/h' },
           speed: activeMs > 0 && distanceM !== null ? distanceM / activeMs * 3600 : null };
       }
     }
   }
 
-  Hybrid.historyFacts = { onlyUnconfirmedTiming, groupMembers, historyBlockId, historyFacts, lastMeasuredRecord, amount, recordFacts, trainingFacts, intervalMeasurementId, intervalRunId, intervalToleranceMs };
+  Hybrid.historyFacts = { intervalEstimate, intervalText, onlyUnconfirmedTiming, groupMembers, historyBlockId, historyFacts, lastMeasuredRecord, amount, recordFacts, trainingFacts, intervalMeasurementId, intervalRunId, intervalToleranceMs };
 })();

@@ -33,13 +33,14 @@
     const periods = ['rolling28', 'all'];
     const intervalPhases = [...factsByWorkout.values()].flatMap(facts => facts
       .filter(fact => fact.source === 'interval' && fact.phase.kind === 'work' && fact.result.status !== 'open')
-      .map(({workoutId, exerciseId, run, phase, result, values, scheduledRestMs, loadKg, status, calculation}) => ({
+      .map(({workoutId, exerciseId, run, phase, result, values, scheduledRestMs, loadKg, status, calculation, estimate, restResult}) => ({
         workoutId, exerciseId, runId:run.id, phaseId:phase.id, round:phase.round,
         workMs:phase.durationMs, restMs:scheduledRestMs, measuredActiveMs:result.durationMs,
         calculatedActiveMs:values.calculatedActiveMs, measuredStatus:result.status, status,
         calculation,
         ...(result.correction ? { correction:result.correction } : {}),
-        ...(exerciseId === 'interval-run' ? {} : {loadKg, reps:values.reps ?? null})
+        ...(exerciseId === 'interval-run' ? {mode:'timer',speeds:phase.speeds ?? null,estimate,
+          measuredRestMs:restResult?.durationMs ?? 0,completedRounds:values.rounds} : {loadKg, reps:values.reps ?? null})
       })));
     const exercises = [...exerciseWorkouts].map(([key, entries]) => {
       const [block, exerciseId] = JSON.parse(key);

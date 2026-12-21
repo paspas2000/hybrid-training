@@ -85,12 +85,17 @@
         runState(run, 'anaerobic');
         list(run.phases, 10000, phase => {
           fields(phase, ['id', 'kind', 'durationMs'],
-            joined ? ['exerciseId', 'exerciseIndex', 'round', 'restMs', 'weightKg'] : ['exerciseId', 'weightKg', 'round', 'circle']);
+            joined ? ['exerciseId', 'exerciseIndex', 'round', 'restMs', 'weightKg', 'speeds'] : ['exerciseId', 'weightKg', 'round', 'circle', 'speeds']);
           id(phase.id);
           member(phase.kind, ['prepare', 'work', 'rest', 'transition']);
           integer(phase.durationMs, joined && phase.kind === 'transition' ? 0 : 1);
           if (phase.kind === 'work') id(phase.exerciseId);
           else if (phase.exerciseId !== undefined) id(phase.exerciseId);
+          if (phase.speeds !== undefined) {
+            if (phase.kind !== 'work' || phase.exerciseId !== 'interval-run') fail('скорость интервального бега');
+            fields(phase.speeds, ['workSpeedKmh', 'restSpeedKmh']);
+            validateSpeeds(phase.speeds);
+          }
           if (phase.weightKg !== undefined) number(phase.weightKg);
           if (phase.restMs !== undefined) integer(phase.restMs);
           if (joined && phase.kind !== 'work' && (phase.restMs !== undefined || phase.weightKg !== undefined)) fail('параметры работы');
@@ -108,8 +113,10 @@
           if (result.reps !== undefined) integer(result.reps);
           if (result.correction !== undefined) {
             const correction = result.correction;
-            fields(correction, [], ['durationMs', 'status']);
-            if (run.status !== 'finished' || phases.get(result.phaseId).kind !== 'work' ||
+            const phase = phases.get(result.phaseId);
+            const rest = phase.kind === 'rest' && phase.exerciseId === 'interval-run';
+            fields(correction, [], rest ? ['durationMs'] : ['durationMs', 'status']);
+            if (run.status !== 'finished' || !rest && phase.kind !== 'work' ||
                 correction.durationMs === undefined && correction.status === undefined) fail('поправка интервала');
             if (correction.durationMs !== undefined) {
               duration(correction.durationMs);
@@ -264,6 +271,17 @@
   const goalMetrics = Object.freeze({ skill: 'successfulAttempts', lower: 'reps', upper: 'reps',
     capacity: 'distanceM', anaerobic: 'activeMs', endurance: 'distanceM' });
 
+  function validateSpeeds(value) {
+    if (value.workSpeedKmh === undefined && value.restSpeedKmh === undefined) return;
+    number(value.workSpeedKmh, Number.EPSILON);
+    number(value.restSpeedKmh);
+  }
+
+  function goalKey({exerciseId, block, mode, intensity}) {
+    const load = intensity && block !== 'endurance' ? Object.entries(intensity).sort() : null;
+    return JSON.stringify([exerciseId, block, mode, load]);
+  }
+
   function validateGoal(goal) {
     fields(goal, ['exerciseId', 'metric', 'target'], ['guidance', 'block', 'intensity', 'mode']);
     id(goal.exerciseId);
@@ -282,6 +300,12 @@
     }
     fields(goal, ['exerciseId', 'block', 'metric', 'target'], ['intensity', 'mode']);
     member(goal.block, Object.keys(goalMetrics));
+    if (goal.exerciseId === 'interval-run' && goal.block === 'anaerobic' && goal.mode === 'sprints') {
+      member(goal.metric, ['reps']);
+      integer(goal.target, 1);
+      if (goal.intensity !== undefined) fail('ускорения без нагрузки');
+      return;
+    }
     member(goal.metric, [goalMetrics[goal.block]]);
     if (['reps', 'successfulAttempts', 'activeMs'].includes(goal.metric)) integer(goal.target, 1);
     if (goal.block === 'endurance') {
@@ -292,7 +316,8 @@
     if (goal.exerciseId === 'interval-run' && !target) fail('укажи протокол работы и отдыха');
     if (target === undefined) return;
     if (goal.block === 'anaerobic') {
-      fields(target, ['workMs', 'restMs'], goal.exerciseId === 'interval-run' ? [] : ['weightKg']);
+      fields(target, ['workMs', 'restMs'], goal.exerciseId === 'interval-run' ? ['workSpeedKmh','restSpeedKmh'] : ['weightKg']);
+      validateSpeeds(target);
       integer(target.workMs, 1);
       duration(target.restMs);
       if (target.weightKg !== undefined) number(target.weightKg);
@@ -315,7 +340,7 @@
         fields(revision, ['id', 'status', 'plannedSessions', 'createdAt', 'goals']);
         id(revision.id); member(revision.status, ['draft', 'approved']);
         integer(revision.plannedSessions); time(revision.createdAt);
-        list(revision.goals, 1000, validateGoal, goal => JSON.stringify([goal.exerciseId, goal.block, goal.mode]));
+        list(revision.goals, 1000, validateGoal, goalKey);
       }, revision => revision.id);
       if (!plan.revisions.length) fail('редакции плана');
     }, plan => plan.weekStart);
@@ -347,5 +372,5 @@
     if (value.collapsedHint !== undefined && typeof value.collapsedHint !== 'boolean') fail('настройка подсказки');
   }
 
-  Hybrid.storageModel = { goalMetrics, validateGoal, fields, id, time, week, integer, list, workout, plans, references, preferences };
+  Hybrid.storageModel = { goalMetrics, goalKey, validateGoal, fields, id, time, week, integer, list, workout, plans, references, preferences };
 })();

@@ -38,7 +38,7 @@ await page.evaluate(()=>{
 });
 await page.reload();
 await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);
-await open('anaerobic');
+await open('anaerobic');await page.locator('#interval-entry-mode').selectOption('timer');
 const intervalExercise=page.locator('#interval-exercises select').first();
 assert.equal(await intervalExercise.inputValue(),'interval-run');
 assert.deepEqual(await optionIds('#interval-exercises select'),['interval-run']);

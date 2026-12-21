@@ -159,3 +159,20 @@ assert.equal(exchange('JSON.stringify(reread.plans[0].revisions[0])'),exchange('
 assert.equal(exchange('JSON.stringify(reread.plans[0].revisions[1].goals)'),exchange('JSON.stringify(exchanged.goals)'));
 assert.equal(exchange('JSON.stringify(reread.references)'),exchange('JSON.stringify(oldState.references)'));
 console.log('PASS: archived goals, active replacement and frozen references survive full backup round trips.');
+
+context.december = fs.readFileSync('examples/weekly-plan-2026-12-21.json','utf8');
+exchange(`
+  const file21 = weeklyStorage.parsePlanFile(december);
+  const state21 = weeklyStorage.importPlan({},file21,null,[],file21.weekStart,uid,at);
+  const rev21 = state21.plans[0].revisions[0];
+  const snapshot21 = fullBackup.build({...state21,revision:1,history:[],conflicts:[]},at);
+  const restored21 = fullBackup.parse(fullBackup.serialize(snapshot21));
+`);
+assert.equal(exchange('snapshot21.storageVersion'),9);
+assert.equal(exchange('rev21.goals.length'),11);
+assert.equal(exchange('rev21.plannedSessions'),2);
+assert.deepEqual(JSON.parse(exchange('JSON.stringify(weeklyStorage.exportPlan(file21.weekStart,restored21.settings.plans[0].revisions[0]))')),JSON.parse(context.december));
+assert.throws(()=>exchange('fullBackup.validate({...snapshot21,storageVersion:8})'),/v9/);
+assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...file21,goals:rev21.goals.concat(rev21.goals[5])}))'),/повторяющийся/);
+assert.throws(()=>exchange('Hybrid.storageModel.validateGoal({...rev21.goals[9],intensity:{workMs:1000,restMs:0}})'));
+console.log('PASS: 21 December plan imports and round-trips all 11 goals without merging.');

@@ -95,6 +95,8 @@ async function main() {
       assert.equal(await view.locator('#weekly-goals-input option[value=press]').count(),0);
       const newGoal=view.locator('#weekly-goals-input > :last-child');
       await newGoal.locator('select').first().selectOption('interval-run');
+      assert.equal(await newGoal.locator('[data-goal-field=mode]').inputValue(),'sprints');
+      await newGoal.locator('[data-goal-field=mode]').selectOption('timer');
       assert.equal(await newGoal.locator('[data-goal-field=work]').count(),1);
       assert.equal(await newGoal.locator('[data-goal-field=rest]').count(),1);
       assert.equal(await newGoal.locator('[data-goal-field=weight]').count(),0);
@@ -359,7 +361,7 @@ async function main() {
       await page.locator('#compact-save').click();
       await page.waitForFunction(() => !document.querySelector('#compact-entry').hasAttribute('data-saving'));
     }
-    await page.locator('#weekly-hint-body').getByText(/15 \/ 9 \/ 6/).waitFor();
+    await page.locator('#weekly-hint-body').getByText(/15 \/ 4 \/ 11/).waitFor();
     await screenshot(page, '02-block-hint');
     await page.locator('#weekly-hint button').click();
     await page.locator('#weekly-hint-body').waitFor({ state: 'hidden' });
@@ -441,6 +443,11 @@ async function main() {
       assert.deepEqual(await entry.locator('select[required] option').evaluateAll(options=>
         options.map(option=>option.value).filter(Boolean).sort()),activeIds);
       await entry.locator('select[required]').selectOption(id);
+      if (block === 'anaerobic') {
+        await entry.locator('[data-goal-field=mode]').selectOption('timer');
+        await entry.locator('[data-goal-field=workSpeed]').fill('14');
+        await entry.locator('[data-goal-field=restSpeed]').fill('0');
+      }
       await entry.locator('[data-goal-field=target]').fill('10');
       if (block === 'anaerobic') {
         await entry.locator('[data-goal-field=work]').fill('30');
@@ -458,7 +465,7 @@ async function main() {
     assert.deepEqual(next.revisions.at(-1).goals.map(goal=>[goal.exerciseId,goal.block]),exercises);
     assert.equal(next.revisions[0].goals[0].exerciseId,'front-squat');
     assert.equal(next.revisions.at(-1).goals.some(goal=>goal.exerciseId==='front-squat'),false);
-    assert.deepEqual(next.revisions.at(-1).goals[4].intensity,{workMs:30000,restMs:15000});
+    assert.deepEqual(next.revisions.at(-1).goals[4].intensity,{workMs:30000,restMs:15000,workSpeedKmh:14,restSpeedKmh:0});
     assert.equal(next.revisions.at(-1).goals[5].mode,'treadmill');
     assert.deepEqual(next.revisions.at(-1).goals.slice(6).map(goal=>goal.intensity),
       [{weightKg:50,basis:'total'},{weightKg:0,basis:'added'}]);

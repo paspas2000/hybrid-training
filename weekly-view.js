@@ -45,7 +45,7 @@
     const { goalMetrics, validateGoal } = Hybrid.storageModel;
     const bands = { below: 'Ниже цели', exact: 'На уровне цели', above: 'Выше цели',
       unknown: 'Интенсивность неизвестна', different: 'Другой протокол' };
-    const modeNames = { treadmill: 'Беговая дорожка', 'journal:': 'Ручная запись без варианта' };
+    const modeNames = { sprints:'Ускорения', treadmill: 'Беговая дорожка', 'journal:': 'Ручная запись без варианта' };
     const modeName = mode => modeNames[mode] ?? mode.slice('journal:'.length);
     const blockName = block => Hybrid.sections.find(section => section.id === block)?.title ?? block;
     const eligible = entry => entry?.selectable === true;
@@ -89,7 +89,19 @@
         fields.replaceChildren();
         const entry = lookup.get(exercise.value);
         const block = saved.block ?? (!saved.metric && eligible(entry) ? entry.sectionId : null);
-        const metric = block ? goalMetrics[block] : saved.metric;
+        const running = block === 'anaerobic' && exercise.value === 'interval-run';
+        const sprints = running && (saved.mode === 'sprints' || !saved.metric);
+        if (running) {
+          const selector = document.createElement('select');
+          selector.dataset.goalField = 'mode';
+          selector.add(new Option('Ускорения','sprints'));
+          selector.add(new Option('Интервальный таймер','timer'));
+          selector.value = sprints ? 'sprints' : 'timer';
+          selector.onchange = () => configure({block, metric:selector.value === 'sprints' ? 'reps' : 'activeMs',
+            mode:selector.value === 'sprints' ? 'sprints' : undefined});
+          fields.append(labelled('Режим',selector));
+        }
+        const metric = sprints ? 'reps' : block ? goalMetrics[block] : saved.metric;
         row.goal = { exercise, block, metric, original: saved };
         if (!metric) return;
         const whole = ['reps', 'successfulAttempts'].includes(metric);
@@ -99,6 +111,7 @@
         row.goal.target = target;
         fields.append(labelled(metricLabel({exerciseId:exercise.value,metric}), target));
         if (!block) fields.append(el('p', 'Цель прежнего формата. Для нового формата добавь цель заново.', 'weekly-detail'));
+        if (sprints) return;
         const intensity = saved.intensity ?? {};
         if (block === 'endurance') {
           const speed = numeric('speed', intensity.speedKmh, Number.EPSILON);
@@ -121,6 +134,13 @@
           work.required = rest.required = exercise.value === 'interval-run';
           Object.assign(row.goal, { work, rest });
           fields.append(labelled('Работа, с', work), labelled('Отдых, с', rest));
+          if (running) {
+            const workSpeed = numeric('workSpeed',intensity.workSpeedKmh,Number.EPSILON);
+            const restSpeed = numeric('restSpeed',intensity.restSpeedKmh);
+            workSpeed.required = restSpeed.required = !saved.target || intensity.workSpeedKmh !== undefined;
+            Object.assign(row.goal,{workSpeed,restSpeed});
+            fields.append(labelled('Работа, км/ч',workSpeed),labelled('Отдых, км/ч',restSpeed));
+          }
         } else if (block) {
           const trapBar = exercise.value === 'trap-bar-deadlift' || exercise.value === 'trap-bar-farmer-carry';
           const profile = Hybrid.recording.resolve(trapBar || Hybrid.powerReps(exercise.value) ? {id:exercise.value} : { ...entry, id: exercise.value });
@@ -135,6 +155,7 @@
         }
       }
 
+      row.oninput = () => exercise.setCustomValidity('');
       exercise.onchange = () => {
         for (const node of goalList.querySelectorAll('select[required]')) node.setCustomValidity('');
         configure();
@@ -159,11 +180,17 @@
         target: metric === 'activeMs' ? Math.round(target.valueAsNumber * 1000) : target.valueAsNumber };
       if (!block) return { ...original, ...goal };
       goal.block = block;
+      if (block === 'anaerobic' && metric === 'reps') goal.mode = 'sprints';
       if (mode) goal.mode = mode.value;
       if (speed?.value) goal.intensity = { speedKmh: speed.valueAsNumber };
       if (work && (work.value || rest.value)) {
         if (!work.value || !rest.value) throw Error('Для интервального протокола укажи работу и отдых.');
         goal.intensity = { workMs: Math.round(work.valueAsNumber * 1000), restMs: Math.round(rest.valueAsNumber * 1000) };
+        const {workSpeed,restSpeed} = row.goal;
+        if (workSpeed?.value || restSpeed?.value) {
+          if (!workSpeed.value || !restSpeed.value) throw Error('Укажи обе скорости.');
+          Object.assign(goal.intensity,{workSpeedKmh:workSpeed.valueAsNumber,restSpeedKmh:restSpeed.valueAsNumber});
+        }
       } else if (basis && weight.value) goal.intensity = { weightKg: weight.valueAsNumber, basis };
       validateGoal(goal);
       return goal;
@@ -187,7 +214,8 @@
       const value = goal.intensity;
       if (!value) return '';
       if (goal.block === 'anaerobic') return 'Работа ' + number(value.workMs, 'activeMs') +
-        ' · отдых ' + number(value.restMs, 'activeMs');
+        ' · отдых ' + number(value.restMs, 'activeMs') + (value.workSpeedKmh === undefined ? '' :
+          ' · ' + number(value.workSpeedKmh) + ' / ' + number(value.restSpeedKmh) + ' км/ч');
       if (goal.block === 'endurance') return number(value.speedKmh) + ' км/ч';
       return number(value.weightKg) + ' кг' + (value.basis === 'implement' ? ' на снаряд' :
         value.basis === 'added' ? value.weightKg === 0 ? ' · свой вес' : ' дополнительно' : '');
@@ -449,7 +477,7 @@
         const text = (def?.name ?? goal.exerciseId) + ' · ' + metricLabel(goal).toLocaleLowerCase('ru') +
           (goal.exerciseId === 'interval-run' && goal.onTarget
             ? ' · ' + intensityText(goal) + ' · по протоколу ' + counts(goal.onTarget, goal.metric)
-            : ' · ' + counts(goal, goal.metric));
+            : ' · ' + (goal.intensity ? intensityText(goal) + ' · ' : '') + counts(completionVolume(goal), goal.metric));
         hintBody.append(el('p', text));
       }
     }
@@ -525,10 +553,10 @@
       try { goals = rows.map(values); } catch (error) { feedback(message,error.message,'error'); return; }
       const seen = new Set();
       for (const [index, goal] of goals.entries()) {
-        const key = JSON.stringify([goal.exerciseId, goal.block, goal.mode]);
+        const key = Hybrid.storageModel.goalKey(goal);
         if (seen.has(key)) {
           const field = rows[index].goal.exercise;
-          field.setCustomValidity('Для упражнения уже есть цель.');
+          field.setCustomValidity('Такая цель уже есть. Измени нагрузку.');
           field.reportValidity();
           return;
         }

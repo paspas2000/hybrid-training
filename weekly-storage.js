@@ -81,7 +81,7 @@
   }
 
   const maxPlanBytes = 256 * 1024;
-  const goalKey = goal => JSON.stringify([goal.exerciseId, goal.block, goal.mode]);
+  const {goalKey} = Hybrid.storageModel;
   const exchangeKeys = ['app', 'kind', 'schemaVersion', 'weekStart', 'plannedSessions', 'goals'];
 
   function validatePlanFile(plan) {

@@ -140,6 +140,10 @@
         field.hidden = circular();
         field.firstElementChild.disabled = circular();
         const exerciseId = row.querySelector('select').value;
+        for (const speed of row.querySelectorAll('[data-speed]')) {
+          speed.hidden = exerciseId !== 'interval-run';
+          speed.firstElementChild.disabled = speed.hidden;
+        }
         const profile = exerciseId ? measurementProfile(exerciseId) : null;
         const weight = row.querySelector('[data-load]');
         weight.hidden = !measurementFields(profile).some(key => key !== 'reps');
@@ -190,6 +194,12 @@
       actions.append(move, remove);
       row.append(legend, label, number('Работа, сек', 'work', item.work, 1, 86400),
         number('Отдых, сек', 'rest', item.rest, 0, 86400), number('Раунды', 'rounds', item.rounds, 1, 1000), weight, actions);
+      for (const [key,label,min] of [['workSpeedKmh','Работа, км/ч',0.001],['restSpeedKmh','Отдых, км/ч',0]]) {
+        const speed = number(label,key,item[key] ?? '',min,1000);
+        speed.dataset.speed = '';
+        Object.assign(speed.firstElementChild,{step:'any',inputMode:'decimal'});
+        row.insertBefore(speed,weight);
+      }
       populate(select, item.exerciseId);
       rows.append(row);
       return select;
@@ -208,7 +218,7 @@
         exercises: [...rows.children].map(row => ({
           exerciseId: row.querySelector('select').value,
           ...Object.fromEntries([...row.querySelectorAll('[data-field]')].map(field => [
-            field.dataset.field, Number(field.firstElementChild.value)
+            field.dataset.field, field.firstElementChild.value === '' ? null : Number(field.firstElementChild.value)
           ]))
         }))
       };
@@ -247,7 +257,11 @@
         }),
         ...(circular() ? { rounds } : {})
       };
-      if (!Hybrid.intervalEngine.create(plan).state) throw Error('Выбери упражнения. Лимит серии — 1000 рабочих интервалов.');
+      for (const [index,item] of exercises.entries()) {
+        if (item.exerciseId === 'interval-run') plan.exercises[index].speeds = {
+          workSpeedKmh:item.workSpeedKmh,restSpeedKmh:item.restSpeedKmh
+        };
+      }
       return plan;
     }
 
@@ -368,12 +382,24 @@
       const observedWork = run.results.filter(result => run.phases[Number(result.phaseId)].kind === 'work');
       const planned = run.phases.filter(item => item.kind === 'work').length;
       const observed = { work: 0, rest: 0, transition: 0 };
+      let meters = 0, known = true;
+      const addDistance = (phase,ms) => {
+        if (!ms || !['work','rest'].includes(phase.kind)) return;
+        const speeds = phase.kind === 'work' ? phase.speeds : run.phases[Number(phase.id)-1]?.speeds;
+        if (!speeds) known = false;
+        else meters += ms * (phase.kind === 'work' ? speeds.workSpeedKmh : speeds.restSpeedKmh) / 3600;
+      };
       for (const result of run.results) {
+        addDistance(run.phases[Number(result.phaseId)],result.durationMs);
         const kind = run.phases[Number(result.phaseId)].kind;
         if (Object.hasOwn(observed, kind)) observed[kind] += result.durationMs;
       }
       const elapsed = view?.confirmedElapsedMs ?? run.openElapsedMs ?? 0;
       if (phase && Object.hasOwn(observed, phase.kind)) observed[phase.kind] += elapsed;
+      if (phase) addDistance(phase,elapsed);
+      const total = observed.work + observed.rest;
+      setText('estimate',known && total ? 'Работа и отдых · ' + wholeSeconds(total) + ' · Оценка без разгона и торможения · ' +
+        precision.format(meters) + ' м · средняя ' + precision.format(meters*3600/total) + ' км/ч' : '');
       controls.dataset.phase = phase?.kind || 'finished';
       setText('phase', state.recoveryRequired ? 'Требуется восстановление' : finished ? 'Серия завершена'
         : state.waiting ? 'Сохранение · таймер приостановлен'
@@ -381,6 +407,7 @@
       setText('time', finished ? clock(observed.work + observed.rest + observed.transition) : clock(phase.durationMs - elapsed));
       $('time').setAttribute('aria-label', finished ? 'Подтверждённое время работы, отдыха и смены' : 'До конца фазы');
       setText('exercise', exercise ? nameFor(exercise.exerciseId) +
+        (exercise.speeds ? ' · ' + exercise.speeds.workSpeedKmh + ' / ' + exercise.speeds.restSpeedKmh + ' км/ч' : '') +
         (exercise.weightKg === undefined ? '' : ' · ' + precision.format(exercise.weightKg) + ' кг') : 'Итог серии');
       $('burpee-standard').hidden = exercise?.exerciseId !== 'burpee';
       setText('next', exercise ? (phase.kind === 'rest' ? 'Далее · ' : '') + 'Раунд ' + exercise.round +
@@ -502,7 +529,15 @@
         const measuredText = el('p', 'Замер · ' + seconds(result.durationMs) + ' · ' + phaseStatus[result.status], 'muted');
         const volume = el('p', '', 'muted');
         row.append(measuredText, volume);
+        const summary = el('p','','muted');
+        row.append(summary);
         const refresh = () => {
+          if (fact.estimate) {
+            const work = result.correction ? result.correction.durationMs ?? result.durationMs : fact.automaticActiveMs;
+            const rest = fact.restResult?.correction?.durationMs ?? fact.restResult?.durationMs ?? 0;
+            summary.textContent = Hybrid.historyFacts.intervalText(Hybrid.historyFacts.intervalEstimate(work, rest, phase.speeds),
+              n => +n.toFixed(3));
+          }
           const correction = result.correction;
           volume.textContent = correction
             ? 'Ручная поправка · ' + seconds(correction.durationMs ?? result.durationMs) +
@@ -537,6 +572,31 @@
         if (fields.includes('reps') || values.reps !== undefined) numeric('Повторения', 'reps', values.reps, 100000);
         numeric('Уточнённая работа, с', 'durationMs', result.correction?.durationMs == null
           ? null : result.correction.durationMs / 1000, 86400, '0.001', 'Без поправки');
+        if (fact.estimate) {
+          if (fact.restResult && phase.speeds) numeric('Уточнённый отдых, с','restDurationMs',
+            fact.restResult.correction ? fact.restResult.correction.durationMs/1000 : null,86400,'0.001',
+            'Замер ' + fact.restResult.durationMs/1000 + ' с');
+          const speeds = [];
+          for (const [key,label,min] of [['workSpeedKmh','Работа, км/ч',0.001],['restSpeedKmh','Отдых, км/ч',0]]) {
+            const input = el('input'), wrapper = el('label',label);
+            input.dataset.intervalEdit = key;
+            Object.assign(input,{type:'number',step:'any',inputMode:'decimal',min,max:1000,
+              value:phase.speeds?.[key] ?? '',placeholder:'Неизвестно',required:!!phase.speeds});
+            wrapper.append(input);
+            row.append(wrapper);
+            speeds.push(input);
+            input.onchange = () => {
+              const [work,rest] = speeds;
+              if (!input.reportValidity()) return;
+              if (!work.value || !rest.value) {
+                summary.textContent = 'Для изменения укажи обе скорости.';
+                return;
+              }
+              if (work.reportValidity() && rest.reportValidity() &&
+                  update(fact,'speeds',{workSpeedKmh:work.valueAsNumber,restSpeedKmh:rest.valueAsNumber})) refresh();
+            };
+          }
+        }
         const status = el('select');
         status.append(new Option('Исходный статус', ''));
         for (const key of ['completed','interrupted','skipped']) status.add(new Option(phaseStatus[key], key));

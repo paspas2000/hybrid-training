@@ -81,6 +81,13 @@
           <button id="back-blocks" class="text-button" type="button" aria-label="Все блоки">←</button>
           <h2 id="block-title"></h2>
         </header>
+        <div id="interval-entry" class="workout-surface" hidden>
+          <label>Режим бега<select id="interval-entry-mode"><option value="sprints">Ускорения</option><option value="timer">Интервальный таймер</option></select></label>
+          <form id="sprint-form">
+            <label>Выполнено ускорений<input id="sprint-reps" type="number" inputmode="numeric" min="1" max="100000" required></label>
+            <button type="submit" class="primary">Записать ускорения</button>
+          </form>
+        </div>
         <section id="interval-workspace" aria-labelledby="interval-title" hidden>
           <form id="interval-setup" class="workout-surface">
             <header class="interval-heading">
@@ -92,7 +99,7 @@
               <label>На смену, сек<input id="interval-transition" type="number" min="0" max="86400" required value="10" inputmode="numeric"></label>
               <label id="interval-rounds-field" hidden>Круги<input id="interval-rounds" type="number" min="1" max="1000" required value="3" inputmode="numeric" disabled></label>
             </div>
-            <p class="interval-hint">Работа — интенсивный бег. Отдых — восстановление. В активное время входит только бег.</p>
+            <p class="interval-hint">Работа — интенсивный бег. Отдых — восстановление. В активное время входит только работа. Дистанция и средняя скорость оценочные, без учёта разгона и торможения.</p>
             <div id="interval-exercises"></div>
             <button id="interval-add" type="button" class="text-button">+ Серия</button>
             <button id="interval-start" type="submit" class="primary">Начать интервалы</button>
@@ -123,6 +130,7 @@
               <div><dt>Отдых</dt><dd id="interval-rest-total">0 с</dd></div>
               <div><dt>Смена</dt><dd id="interval-transition-total">0 с</dd></div>
             </dl>
+            <p id="interval-estimate" class="interval-hint"></p>
             <details id="interval-measure" class="workout-surface" hidden>
               <summary>Записать контрольный замер</summary>
               <form id="interval-measure-form">

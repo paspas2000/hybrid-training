@@ -83,9 +83,47 @@ async function main() {
       await page.screenshot({ path: path.join(output, name + '.png'), animations: 'disabled', scale: 'css' });
     };
 
+    const manual = await browser.newPage({viewport:{width:360,height:800}});
+    manual.setDefaultTimeout(7500);
+    await manual.goto(url);
+    const openSprints = async () => {
+      await manual.waitForFunction(()=>!document.querySelector('#workout-date').disabled);
+      await manual.locator('.block-tile[data-section=anaerobic]').click();
+    };
+    await openSprints();
+    assert.equal(await manual.locator('#interval-entry-mode').inputValue(),'sprints');
+    assert(await manual.locator('#interval-workspace').isHidden());
+    assert(await manual.locator('#timer-toggle').isHidden());
+    await manual.locator('#sprint-reps').fill('4');
+    await manual.locator('#sprint-form button').click();
+    await manual.locator('#finish').click();
+    await manual.locator('#history-view').waitFor();
+    await manual.locator('.history-card > summary').click();
+    await manual.getByRole('button',{name:'Редактировать',exact:true}).click();
+    if (!await manual.locator('#group-list .log-edit').isVisible()) await openSprints();
+    await manual.locator('#group-list .log-edit').click();
+    const fields = manual.locator('#record-editor-fields input');
+    assert.equal(await fields.count(),1);
+    await fields.fill('6');
+    await manual.locator('#record-save').click();
+    await manual.locator('#finish').click();
+    await manual.locator('#history-view').waitFor();
+    const saved = await manual.evaluate(async()=> (await Hybrid.db.read()).history[0]);
+    assert.equal(saved.intervalRuns,undefined);
+    assert.equal(Number(saved.sections.find(s=>s.id==='anaerobic').exercises[0].records[0].reps),6);
+    await manual.locator('[data-view=today]').click();
+    await openSprints();
+    await manual.locator('#interval-entry-mode').selectOption('timer');
+    await manual.reload();
+    await openSprints();
+    assert.equal(await manual.locator('#interval-entry-mode').inputValue(),'timer');
+    await manual.close();
+
     await page.goto(url);
     await ready();
     await page.locator('.block-tile[data-section=anaerobic]').click();
+    assert.equal(await target('entry-mode').inputValue(),'sprints');
+    await target('entry-mode').selectOption('timer');
     const row = index => target('exercises').locator('fieldset').nth(index);
     await target('mode').selectOption('circular');
     await target('rounds').fill('2');
@@ -97,6 +135,10 @@ async function main() {
     await row(0).locator('[data-field=work] input').fill('4');
     await row(0).locator('[data-field=rest] input').fill('2');
     await target('add').click();
+    for (const index of [0,1]) {
+      await row(index).locator('[data-field=workSpeedKmh] input').fill('12');
+      await row(index).locator('[data-field=restSpeedKmh] input').fill('0');
+    }
     assert.equal(await row(1).locator('select').inputValue(),'interval-run');
     assert.equal(await row(1).locator('[data-load] input').isHidden(), true);
     await row(1).locator('[data-field=work] input').fill('4');
@@ -346,6 +388,9 @@ async function main() {
     let edit = await openEdit();
     assert.equal(await edit('weight').count(),0);
     assert.equal(await edit('reps').count(),0);
+    await edit('workSpeedKmh').fill('18');
+    await edit('restSpeedKmh').fill('3.6');
+    await edit('restDurationMs').fill('1');
     await edit('durationMs').fill('3');
     await edit('durationMs').blur();
     await edit('status').selectOption('interrupted');
@@ -365,7 +410,10 @@ async function main() {
       .flatMap(exercise=>exercise.records).filter(record=>record.id.startsWith('interval:'+corrected.intervalRuns[1].id+':1:'));
     assert.equal(records(corrected).length,0);
     assert.equal(corrected.intervalRuns[1].phases[1].weightKg,undefined);
-    assert.equal(await page.evaluate(()=>Hybrid.db.version()),8);
+    const estimate=await page.evaluate(w=>[...Hybrid.historyFacts.trainingFacts(w)]
+      .find(f=>f.run===w.intervalRuns[1] && f.phase.id==='1').estimate,corrected);
+    assert.deepEqual(estimate,{activeMs:3000,restMs:1000,totalMs:4000,workDistanceM:15,restDistanceM:1,distanceM:16,speed:14.4});
+    assert.equal(await page.evaluate(()=>Hybrid.db.version()),9);
     const backup=await page.evaluate(async()=>{
       const snapshot=await Hybrid.db.snapshot();
       return Hybrid.fullBackup.parse(Hybrid.fullBackup.serialize(Hybrid.fullBackup.build(snapshot,'2026-12-10T09:00:00Z')));

@@ -500,7 +500,7 @@ console.log('PASS: historical interval evidence, one-second boundary, manual ove
  const mixed=[eight,other,ten,{...run,date:ten.date}];
  for(const metric of ['activeMs','rounds']){
   const result=progress(mixed,{exerciseId:goal.exerciseId,block:goal.block,metric,period:'all',end:ten.date,allSeries:true});
-  assert.deepEqual(Array.from(result.metrics,m=>m.id),['activeMs','rounds']);
+  assert.deepEqual(Array.from(result.metrics,m=>m.id),['activeMs','rounds','restMs','totalMs','distance','workDistanceM','restDistanceM','speed','reps','weeklyReps']);
   assert.equal(result.allSeries.length,2);
   assert.deepEqual(Array.from(result.allSeries.find(s=>s.points.length===2).points,p=>p.value),
    metric==='activeMs'?[240000,300000]:[8,10]);
@@ -510,4 +510,56 @@ console.log('PASS: historical interval evidence, one-second boundary, manual ove
  assert(report.intervalPhases.every(phase=>!('loadKg' in phase)&&!('reps' in phase)));
  assert.equal(h.simpleStats.frequency(mixed,ten.date).get('interval-run').count28,3);
  console.log('PASS: independent trap-bar carry, work/rest qualification, comparable rounds and isolated running export.');
+}
+
+{
+ const plan=JSON.parse(fs.readFileSync('examples/weekly-plan-2026-12-21.json','utf8'));
+ const exerciseId='interval-run',block='anaerobic',start=plan.weekStart;
+ const sprints=reps=>ex(exerciseId,[{reps}],{recording:h.recording.create('repetitions')});
+ const one=w(start,sec('upper',ex('pullup',[
+  {bodyweightMode:'weighted',addedWeightKg:35,reps:5,sets:2},
+  {bodyweightMode:'weighted',addedWeightKg:20,reps:6},
+  {bodyweightMode:'self',reps:8,sets:2},{reps:9}
+ ])),sec(block,sprints(3)));
+ const two=w('2026-12-22',sec(block,sprints(5)));
+ const speeds={workSpeedKmh:18,restSpeedKmh:9};
+ const work={kind:'work',exerciseId,durationMs:10000,restMs:5000,speeds};
+ const run={id:'timed',phases:[{...work,id:'0'},{kind:'rest',id:'1',exerciseId,durationMs:5000},{...work,id:'2'}],
+  results:[{phaseId:'0',durationMs:10000,status:'completed'},{phaseId:'1',durationMs:2000,status:'interrupted'},
+   {phaseId:'2',durationMs:3000,status:'interrupted'}]};
+ one.intervalRuns=[run];
+ const goal={exerciseId,block,metric:'activeMs',target:13000,intensity:{workMs:10000,restMs:5000,...speeds}};
+ const rows=(goals)=>h.weeklyPlan.summarize(start,{...plan,goals},[one,two],[]).goals;
+ const targets=plan.goals.slice(5,7);
+ for(const pair of [targets,targets.slice().reverse()]){
+  const values=rows(pair);
+  for(const item of values)assert.equal(item.onTarget.fact,item.target);
+  assert.equal(values.reduce((sum,g)=>sum+g.fact,0),26);
+ }
+ assert.equal(rows([targets[1]])[0].onTarget.fact,32);
+ assert.equal(rows([plan.goals[9],goal])[0].fact,8);
+ assert.equal(rows([plan.goals[9],goal])[1].onTarget.fact,13000);
+ const points=metric=>Array.from(progress([one,two],{exerciseId,block,metric,period:'all',end:two.date}).points,p=>p.value);
+ assert.deepEqual(points('reps'),[3,5]);
+ assert.deepEqual(points('weeklyReps'),[8]);
+ assert.deepEqual(points('distance'),[70]);
+ assert.deepEqual(points('speed'),[16.8]);
+ assert.deepEqual(points('rounds'),[1]);
+ run.results[0].correction={durationMs:6000,status:'interrupted'};
+ run.results[1].correction={durationMs:1000};
+ speeds.restSpeedKmh=0;
+ assert.deepEqual(points('totalMs'),[10000]);
+ assert.deepEqual(points('rounds'),[0]);
+ assert.deepEqual(points('distance'),[45]);
+ assert.deepEqual(points('speed'),[16.2]);
+ assert.equal(rows([goal])[0].onTarget.fact,0);
+ const report=h.analyticsExport.build({history:[one,two]},two.date,'2026-12-23T00:00:00Z');
+ assert.equal(report.intervalPhases[0].estimate.restDistanceM,0);
+ assert.equal(report.intervalPhases[0].estimate.workDistanceM,30);
+ delete run.phases[0].speeds;
+ assert.equal(rows([goal])[0].intensityVolumes.unknown,6000);
+ assert.equal(rows([{...goal,intensity:{workMs:10000,restMs:5000}}])[0].onTarget.fact,9000);
+ assert.equal([...h.historyFacts.trainingFacts(one)][0].estimate.distanceM,null);
+ assert.equal(progress([one],{exerciseId,block,metric:'activeMs',period:'all',end:start}).protocols.length,2);
+ console.log('PASS: independent load thresholds, separated sprints, partial phases, corrections, weighted speed and legacy protocols.');
 }

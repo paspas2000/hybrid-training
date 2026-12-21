@@ -165,6 +165,18 @@
     return change;
   }
 
+  // Only the journal needs treadmill settings. The clock accepts its original schema.
+  function intervalPlan(config) {
+    if (!Array.isArray(config?.exercises)) return config;
+    return {...config, exercises:config.exercises.map(item => {
+      if (item?.exerciseId !== 'interval-run' || !Object.hasOwn(item,'speeds')) return item;
+      const {speeds, ...timing} = item;
+      if (!(speeds?.workSpeedKmh > 0) || !Number.isFinite(speeds.workSpeedKmh) ||
+          !(speeds.restSpeedKmh >= 0) || !Number.isFinite(speeds.restSpeedKmh)) fail('Проверь скорости бега.');
+      return timing;
+    })};
+  }
+
   function intervalCommand(workout, runtime, type, sample, newId, config, save = true, observation = true) {
     const run = unfinishedRun(workout);
     if (unfinishedRunning(workout)?.status === 'running') fail('Сначала поставь бег на паузу.');
@@ -174,14 +186,14 @@
     if (type === 'start' ? run : !run) fail('Команда не соответствует состоянию интервальной серии.');
     let active = runtime?.interval;
     if (type === 'start') {
-      const { state, error } = intervals.create(config);
+      const { state, error } = intervals.create(intervalPlan(config));
       if (error) fail('Некорректный план интервалов.');
       if (workout.intervalVersion === 1 && workout.intervalRuns.length >= 1000) fail('Достигнут предел числа серий.');
       const id = newId();
       if (workout.intervalRuns?.some(item => item.id === id)) fail('Повторяющийся ID серии.');
       active = { id, state };
     } else if (!active && run.status === 'paused') {
-      const plan = run.phases.map(phase => ({ ...phase, id: Number(phase.id) }));
+      const plan = run.phases.map(({speeds, ...phase}) => ({ ...phase, id: Number(phase.id) }));
       const facts = run.results.map(result => ({
         phaseId: Number(result.phaseId), status: result.status, elapsedMs: result.durationMs
       }));
@@ -215,7 +227,10 @@
       change = checkpointClock(workout, runtime, sample);
     }
     if (change.runtime) change.runtime = { ...change.runtime, interval: next.status === 'finished' ? null : nextInterval };
-    const phases = run?.phases ?? next.plan.map(phase => ({ ...phase, id: String(phase.id) }));
+    const phases = run?.phases ?? next.plan.map(phase => {
+      const speeds = phase.kind === 'work' && config.exercises[phase.exerciseIndex].speeds;
+      return { ...phase, id:String(phase.id), ...(speeds ? {speeds:{...speeds}} : {}) };
+    });
     const results = next.facts.map(fact => ({
       phaseId: String(fact.phaseId), status: fact.status, durationMs: fact.elapsedMs
     }));

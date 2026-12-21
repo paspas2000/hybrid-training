@@ -47,7 +47,7 @@ await page.locator('#add-exercise').click();
 await page.locator('#exercise-search').fill('вращательный мах');
 assert.equal(await page.locator('[data-exercise-id=kb-rotational-swing]').count(),0);
 await page.locator('#close-picker').click();
-await open('anaerobic');
+await open('anaerobic');await page.locator('#interval-entry-mode').selectOption('timer');
 assert(await page.locator('#add-exercise').isHidden());
 assert.equal(await page.locator('#interval-exercises select').inputValue(),'interval-run');
 assert(await page.locator('#interval-exercises [data-load]').isHidden());

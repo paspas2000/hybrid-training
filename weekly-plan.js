@@ -9,7 +9,7 @@
     volume: 'Объём, кг', distanceM: 'Дистанция, м', activeMs: 'Работа, с', rounds: 'Круги'
   };
 
-  const metricLabel = ({exerciseId, metric}) => metric === 'successfulAttempts' && Hybrid.powerReps(exerciseId)
+  const metricLabel = ({exerciseId, metric}) => exerciseId === 'interval-run' && metric === 'reps' ? 'Ускорения' : metric === 'successfulAttempts' && Hybrid.powerReps(exerciseId)
     ? 'Успешные повторения' : metrics[metric];
 
   function shiftDay(day, offset) {
@@ -138,6 +138,11 @@
       if (item.phase.durationMs !== target.workMs ||
           item.scheduledRestMs !== null && item.scheduledRestMs !== target.restMs) return 'different';
       if (item.scheduledRestMs === null) return 'unknown';
+      if (target.workSpeedKmh !== undefined) {
+        const speeds = item.phase.speeds;
+        if (!speeds) return 'unknown';
+        if (speeds.workSpeedKmh !== target.workSpeedKmh || speeds.restSpeedKmh !== target.restSpeedKmh) return 'different';
+      }
       return 'exact';
     }
     let actual;
@@ -199,9 +204,34 @@
     const loads = sources.flatMap(workout => workoutLoads(workout, references));
     const sessions = progress(revision.plannedSessions,
       workouts.filter(workout => !historyFacts.onlyUnconfirmedTiming(workout)).length);
+    const groups = new Map(), assigned = new Map();
+    for (const goal of revision.goals) {
+      const key = JSON.stringify([goal.exerciseId, goal.block, goal.mode, goal.metric]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(goal);
+      assigned.set(goal, []);
+    }
+    for (const group of groups.values()) {
+      // Prefer a speed-specific protocol, then the highest qualifying weight.
+      const priority = goal => goal.intensity?.workSpeedKmh !== undefined ? 1 :
+        goal.intensity?.weightKg ?? (goal.intensity ? 0 : -1);
+      group.sort((a,b) => priority(b) - priority(a));
+      const first = group[0];
+      for (const item of loads) {
+        if (item.exerciseId !== first.exerciseId || first.block && item.block !== first.block ||
+            first.mode && item.mode !== first.mode ||
+            item.exerciseId === 'interval-run' && item.mode === 'sprints' && !first.mode) continue;
+        const owner = group.length === 1 ? first : group.find(goal => {
+          if (!goal.intensity) return true;
+          if (goal.intensity.basis === 'added' && goal.intensity.weightKg === 0)
+            return item.bodyweightMode === 'self' && !(item.rawWeight > 0);
+          return ['exact','above'].includes(intensityBand(goal,item));
+        });
+        if (owner) assigned.get(owner).push(item);
+      }
+    }
     const goals = revision.goals.map(goal => {
-      const items = loads.filter(load => load.exerciseId === goal.exerciseId &&
-        (!goal.block || load.block === goal.block) && (!goal.mode || load.mode === goal.mode));
+      const items = assigned.get(goal);
       const row = execution(goal, items);
       return {
         ...goal, ...row, reference: references.get(goal.exerciseId),

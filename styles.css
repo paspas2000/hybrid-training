@@ -996,6 +996,11 @@ body:has(#today-view:not([hidden]) #compact-entry:not([hidden])) .toast{bottom:v
 .pattern-exercises li{display:grid;gap:3px;padding-block:7px;border-top:1px solid var(--glass-line)}
 
 /* E · intervals */
+#interval-entry{margin:8px 0 12px}
+#interval-entry label{display:grid;gap:4px;font-size:14px}
+#interval-entry :is(input,select){width:100%;min-height:44px;font-size:16px}
+#sprint-form:not([hidden]){display:grid;gap:12px;margin-top:12px}
+#block-workspace[data-sprints] > .block-clock{display:none}
 #interval-workspace,#interval-edit{margin:8px 0 12px}
 #interval-setup,.interval-stage,.interval-totals,#interval-measure,#interval-edit{padding:16px}
 #interval-edit h3{margin:0 0 8px}

@@ -3,9 +3,15 @@
   const { fields, id, time, list } = Hybrid.storageModel;
   const settingsKeys = ['draft', 'backup', 'editing', 'catalog', 'templates', 'legacySnapshot', 'plans', 'references', 'preferences'];
   const maxBytes = 50 * 1024 * 1024;
-  const protocols = [4, 5, 6, 7, 8];
+  const protocols = [4, 5, 6, 7, 8, 9];
   const hasItems = (items, predicate) => Array.isArray(items) && items.some(predicate);
   const workoutProtocol = workout => {
+    if (hasItems(workout?.intervalRuns, run => {
+      if (hasItems(run?.phases, phase => phase?.speeds !== undefined)) return true;
+      if (!hasItems(run?.results, result => result?.correction)) return false;
+      const corrected = new Set(run.results.filter(r => r?.correction).map(r => r.phaseId));
+      return hasItems(run.phases, phase => phase?.kind === 'rest' && corrected.has(phase.id));
+    })) return 9;
     if (hasItems(workout?.intervalRuns, run => hasItems(run?.results, result => result?.correction !== undefined))) return 8;
     if (workout?.intervalVersion === 1 && hasItems(workout.intervalRuns, run => hasItems(run?.phases, phase =>
       phase?.restMs !== undefined || phase?.weightKg !== undefined || phase?.kind === 'transition' && phase.durationMs > 0))) return 7;
@@ -14,6 +20,15 @@
   const listProtocol = (list, getWorkout = item => item) => Array.isArray(list)
     ? list.reduce((version, item) => Math.max(version, workoutProtocol(getWorkout(item))), 0) : 0;
   const planProtocol = settings => hasItems(settings?.plans, plan =>
+    hasItems(plan?.revisions, revision => {
+      const seen = new Set();
+      return hasItems(revision?.goals, goal => {
+        const key = JSON.stringify([goal?.exerciseId, goal?.block, goal?.mode]);
+        if (seen.has(key) || goal?.mode === 'sprints' || goal?.intensity?.workSpeedKmh !== undefined) return true;
+        seen.add(key);
+        return false;
+      });
+    })) ? 9 : hasItems(settings?.plans, plan =>
     hasItems(plan?.revisions, revision => hasItems(revision?.goals, goal => goal?.block !== undefined))) ? 6 : 0;
   const settingsProtocol = settings => Math.max(planProtocol(settings), workoutProtocol(settings?.draft), workoutProtocol(settings?.editing?.base),
     workoutProtocol(settings?.editing?.workout), listProtocol(settings?.templates, item => item?.workout));
