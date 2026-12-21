@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
- const { sections, model } = Hybrid;
+ const { sections, model, exerciseDisplayName } = Hybrid;
  const intervalName = Hybrid.exerciseProfiles['interval-run'].name;
  const { groupMembers, historyBlockId, historyFacts, lastMeasuredRecord } = Hybrid.historyFacts;
 
@@ -111,7 +111,7 @@
   }
   function historyExercise(exercise,circuit=false){
    const item=el('div','','history-item');
-   const label=[exercise.name,exercise.variant,Hybrid.formatLabels[exercise.format],exercise.rpe?'RPE '+exercise.rpe:''].filter(Boolean).join(' · ');
+   const label=[exerciseDisplayName(exercise.exerciseId, exercise.name),exercise.variant,Hybrid.formatLabels[exercise.format],exercise.rpe?'RPE '+exercise.rpe:''].filter(Boolean).join(' · ');
    item.append(el('strong',label));
    if(exercise.recording?.weight==='implement'&&exercise.records.some(record=>record.weightKg!=null)){
     item.append(el('p',historyWeightBasis(exercise,exercise.records[0]),'history-weight-basis'));
@@ -202,7 +202,7 @@
     }
     const item=el('span','','history-highlight');
     const basis=record.weightKg!=null&&record.weightKg!==''?historyWeightBasis(exercise,record):'';
-    const context=[exercise.name,basis].filter(Boolean).join(' · ');
+    const context=[exerciseDisplayName(exercise.exerciseId, exercise.name),basis].filter(Boolean).join(' · ');
     item.append(el('strong',stats.join(' · ')),el('span',context));
     root.append(item);
     if(root.children.length===2)break;
@@ -225,7 +225,7 @@
     if(filter.date&&w.date!==filter.date||!hasBlock)return false;
     if(!query)return true;
     return [w.date,dateLabel(w.date),w.note,facts.intervals.length?intervalName:'',...w.sections.flatMap(section=>section.exercises.flatMap(exercise=>
-     [exercise.name,exercise.variant,exercise.note,...exercise.records.map(record=>record.note)])),
+     [exerciseDisplayName(exercise.exerciseId, exercise.name),exercise.variant,exercise.note,...exercise.records.map(record=>record.note)])),
      ...(w.groups||[]).flatMap(group=>[group.name,group.note])].join(' ').toLocaleLowerCase('ru-RU').includes(query);
    });
    reset.hidden=!(filter.date||query||block.value);

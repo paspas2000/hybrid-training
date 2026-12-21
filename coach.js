@@ -41,7 +41,7 @@
      if(!out.patternDetails.has(key))out.patternDetails.set(key,{lastDate:workout.date,sets:0,exercises:new Map()});
      const detail=out.patternDetails.get(key);
      detail.sets+=setCount;
-     if(!detail.exercises.has(id))detail.exercises.set(id,{name:exercise.name,sets:0});
+     if(!detail.exercises.has(id))detail.exercises.set(id,{name:h.exerciseDisplayName(id, exercise.name),sets:0});
      const item=detail.exercises.get(id);
      item.sets+=setCount;
      const record=records.findLast(measured);

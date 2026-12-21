@@ -368,5 +368,7 @@ window.Hybrid = {
     return [...ids].filter(id => !hidden.has(id));
   };
   h.blockForExercise = id => id === h.muscleUpId ? 'upper' : h.journalBlock(id) || (lowerSet.has(id) ? 'lower' : 'upper');
+  h.exerciseDisplayName = (id, savedName) => id === 'trap-bar-farmer-carry'
+    ? h.exerciseProfiles[id].name : savedName || h.exerciseProfiles[id]?.name || id;
   h.attemptExerciseIds = ['barbell-snatch', 'clean-and-jerk'];
 })();

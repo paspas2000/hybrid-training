@@ -173,7 +173,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await screenshot('06-c-bodyweight');
 
   await open('capacity');
-  await add('trap-bar-farmer-carry', 'Фермерская прогулка с трэп-грифом');
+  await add('trap-bar-farmer-carry', 'Фермерская прогулка');
   await beginEntry(page);
   assert.equal(await field('weightKg').inputValue(),'');
   await writeResult(page, { weightKg: 100, distanceM: 40 });
@@ -237,7 +237,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await openDetails(page,'#library-settings-panel');
   assert.equal(await page.locator('#profile-exercise option').evaluateAll((opts,id)=>opts.some(o=>o.value===id),muscle),false);
   await page.locator('#profile-exercise').selectOption('trap-bar-farmer-carry');
-  assert(await page.getByText('Укажи общий вес вместе с трэп-грифом.', { exact: true }).isVisible());
+  assert(await page.getByText('Укажи суммарный вес всех переносимых снарядов.', { exact: true }).isVisible());
   assert.equal(await page.locator('#profile-form #recording-type').count(), 0);
   await page.locator('[data-view=today]').click();
   if (!await page.locator('#block-workspace').isVisible()) await open('lower');

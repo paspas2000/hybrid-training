@@ -7,7 +7,7 @@
 
   function exerciseOptions(history, block, end = h.model.today()) {
     const options = new Map();
-    const add = (id, name) => options.set(id, name || h.exerciseProfiles[id]?.name || id);
+    const add = (id, name) => options.set(id, h.exerciseDisplayName(id, name));
     for (const workout of history) {
       if (workout.date > end) continue;
       for (const fact of trainingFacts(workout)) {
@@ -258,7 +258,7 @@
         const basisKnown = body ? mode === 'self' || mode === 'weighted' && rawWeight !== null : Boolean(fact.basis);
         const series = { key: ['journal',exercise.variant??'',exercise.format??'',profile,fact.basis,mode,fixed],
           label: [exercise.variant||'Без варианта',exercise.format||'Формат не указан',basis,
-            h.recording.equipment[fact.profile?.equipment], fixed !== undefined ? fixed===null?'условие не измерено':fixed+fixedUnit : ''].filter(Boolean).join(' · '),
+            exerciseId === 'trap-bar-farmer-carry' ? null : h.recording.equipment[fact.profile?.equipment], fixed !== undefined ? fixed===null?'условие не измерено':fixed+fixedUnit : ''].filter(Boolean).join(' · '),
           comparable: fixed !== null && basisKnown && (block!=='capacity'||Number.isInteger(fact.implements)),
           reason: 'Для сравнения нужны одинаковые условия и измеренный вес или дистанция.' };
         if (block === 'anaerobic') {

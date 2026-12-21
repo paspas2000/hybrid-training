@@ -33,6 +33,7 @@ const sorted=()=>[...history].sort((a,b)=>b.date.localeCompare(a.date)||b.comple
 const dateLabel=s=>new Date(s+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
 const fmt=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n);
 const formatResultNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:20}).format;
+const exerciseLabel=exercise=>Hybrid.exerciseDisplayName(exercise.exerciseId,exercise.name);
 const matches=(w,id)=>w.sections.flatMap(s=>s.exercises).filter(e=>e.exerciseId===id);
 function variantsFor(id,def){const seen=new Set(),values=[];for(const value of [...sorted().flatMap(workout=>matches(workout,id).map(exercise=>exercise.variant).filter(Boolean)),...(def.variants||[]),...(Hybrid.defaultVariants?.[id]||[])]){const key=value.toLocaleLowerCase('ru').trim();if(key&&!seen.has(key)){seen.add(key);values.push(value)}}return values}
 function latest(id,variant=null){for(const w of sorted()){if(w.id===editingWorkoutId||w.date>(editingBase?.date||draft.date))continue;const found=matches(w,id).filter(e=>variant===null||(e.variant||'')===variant);if(found.length)return{workout:w,exercise:found[found.length-1]}}return null}
@@ -53,7 +54,7 @@ function renderLibrarySettings(){const root=$('#personalization');if(!root)retur
  const fixedRecording=['trap-bar-farmer-carry','trap-bar-deadlift','interval-run'].includes(p.id);
  const block=selectControl('Блок',[['','Не указывать'],...sections.map(s=>[s.id,s.title])],blockId(p.sectionId)||'');block.input.disabled=true;form.append(block.wrap);
  const entry=fixedRecording?null:recordingEditor(def);
- form.append(entry?.root||el('p',p.id==='interval-run'?'Активное время и раунды по таймеру.':'Укажи общий вес вместе с трэп-грифом.','muted'));
+ form.append(entry?.root||el('p',p.id==='interval-run'?'Активное время и раунды по таймеру.':p.id==='trap-bar-farmer-carry'?'Укажи суммарный вес всех переносимых снарядов.':'Укажи общий вес вместе с трэп-грифом.','muted'));
  const variants=[...new Set([...variantsFor(def.id,def),def.defaultVariant].filter(v=>v&&!(def.id==='run'&&v==='Интервалы')))],variant=selectControl('Вариант',[['','Без уточнения'],...variants.map(v=>[v,v])],def.defaultVariant||'');variant.input.id='profile-variant';form.append(variant.wrap);
  const patterns=choices('Двигательные паттерны',Object.entries(Hybrid.traitLabels.patterns),p.patterns),primary=choices('Основные физические качества',Object.entries(Hybrid.traitLabels.qualities),p.primaryQualities);const advanced=el('details','','advanced-settings');advanced.append(el('summary','Классификация для статистики'),patterns,primary);form.append(advanced);
  form.append(el('p','Пустые характеристики остаются неизвестными. Изменение профиля меняет классификацию истории, но сохраняет сами результаты.','muted'));const save=el('button','Сохранить упражнение','secondary');save.type='submit';form.append(save);
@@ -795,7 +796,7 @@ function renderBlockReminder(){
   if(metrics.totalAttempts)details.push(metrics.successfulAttempts+'/'+metrics.totalAttempts+' удачных');
   else if(metrics.setsCount)details.push(metrics.setsCount+' '+plural(metrics.setsCount,['подход','подхода','подходов']));
   const line=el('p');
-  line.append(el('strong',exercise.name+(exercise.variant?' · '+exercise.variant:'')));
+  line.append(el('strong',exerciseLabel(exercise)+(exercise.variant?' · '+exercise.variant:'')));
   if(details.length)line.append(document.createTextNode(' · '+details.join(' · ')));
   card.append(line);
  }
@@ -803,7 +804,7 @@ function renderBlockReminder(){
  const frequency=Hybrid.simpleStats.frequency(previous,draft.date);
  const selected=new Map();
  for(const section of draft.sections)for(const exercise of section.exercises){
-  if(blockId(section.id,exercise.exerciseId)===block)selected.set(exercise.exerciseId,exercise.name);
+  if(blockId(section.id,exercise.exerciseId)===block)selected.set(exercise.exerciseId,exerciseLabel(exercise));
  }
  for(const [id,name] of selected){
   const last=frequency.get(id);
@@ -947,7 +948,7 @@ function renderGroupResults(group){
 function openGroup(group=null,section=null){
  if(!ready||busy||(!group&&(draft.groups||[]).length>=30))return;
  editingGroupId=group?.id||null;groupSectionId=group?groupSection(group):section?.id||'capacity';$('#group-title').textContent=group?'Изменить комплекс':'Новый комплекс';$('#group-section').value=groupSectionId||'';$('#group-name').value=group?.name||'Комплекс';$('#group-numbers').hidden=!group||group.entryMode==='rounds';$('#group-rounds').value=group?.rounds??'';$('#group-rest').value=group?.restSec??'';$('#group-error').hidden=true;$('#group-members-field').hidden=!count(draft);
- const root=$('#group-member-options');root.replaceChildren();flowItems(draft).flatMap(item=>item.type==='group'?groupMembers(draft,item.group):[item]).forEach(({exercise,section})=>{const label=el('label','','group-member'),input=document.createElement('input');input.type='checkbox';input.value=exercise.id;input.checked=!!group&&exercise.groupId===group.id;label.append(input,document.createTextNode(sectionDefinition(section.id).number+' · '+exercise.name));root.append(label)});
+ const root=$('#group-member-options');root.replaceChildren();flowItems(draft).flatMap(item=>item.type==='group'?groupMembers(draft,item.group):[item]).forEach(({exercise,section})=>{const label=el('label','','group-member'),input=document.createElement('input');input.type='checkbox';input.value=exercise.id;input.checked=!!group&&exercise.groupId===group.id;label.append(input,document.createTextNode(sectionDefinition(section.id).number+' · '+exerciseLabel(exercise)));root.append(label)});
  $('#group-dialog').showModal();
 }
 function removeGroup(group){
@@ -974,10 +975,10 @@ function renderExerciseSettings(exercise,section,def){
 }
 function renderExercise(exercise,section,index,group=null){
  const card=el('article','','exercise');card.dataset.item=exercise.id;const def=definition(exercise.exerciseId,exercise.name);
- const head=el('div','','exercise-title');head.append(el('h3',exercise.name+(exercise.recording&&Hybrid.recording.description(exercise.recording)?' · '+Hybrid.recording.description(exercise.recording):'')));
+ const head=el('div','','exercise-title');head.append(el('h3',exerciseLabel(exercise)+(exercise.recording&&Hybrid.recording.description(exercise.recording)?' · '+Hybrid.recording.description(exercise.recording):'')));
  const peers=group?groupMembers(draft,group).map(item=>item.exercise):flowItems(draft).map(item=>item.type==='exercise'?item.exercise:item.group),peerIndex=peers.indexOf(exercise);
- const up=btn('↑',()=>group?moveGroupMember(group,exercise,-1):moveFlowItem('e:'+exercise.id,-1),'icon-button','Поднять '+exercise.name),down=btn('↓',()=>group?moveGroupMember(group,exercise,1):moveFlowItem('e:'+exercise.id,1),'icon-button','Опустить '+exercise.name);up.disabled=peerIndex===0;down.disabled=peerIndex===peers.length-1;
- const remove=btn('Убрать упражнение',()=>{if((exercise.records.some(model.filled)||exercise.note)&&!confirm('Убрать «'+exercise.name+'»?'))return;const owner=draft.sections.find(s=>s.id===section.id);owner.exercises=owner.exercises.filter(e=>e.id!==exercise.id);if(group?.order)group.order=group.order.filter(id=>id!==exercise.id);syncDraftOrder()},'text-button','Убрать '+exercise.name);card.append(head);const body=el('div','','exercise-body');const folded=collapsedExercises.has(exercise.id);body.hidden=folded;const actual=exercise.records.filter(model.isActual),lastActual=actual.at(-1),summary=el('p',actual.reduce((n,r)=>n+model.setCount(r),0)+' подходов записано'+(exercise.records.some(r=>r.pending)?' · '+exercise.records.filter(r=>r.pending).length+' заготовок':'')+(lastActual?' · последний: '+result(lastActual,exercise.recording):''),'collapsed-summary');summary.hidden=!folded;const toggle=btn(folded?'Развернуть':'Свернуть',()=>{const completedRecords=exercise.records.filter(model.isActual);summary.textContent=completedRecords.reduce((n,r)=>n+model.setCount(r),0)+' подходов записано'+(exercise.records.some(r=>r.pending)?' · '+exercise.records.filter(r=>r.pending).length+' заготовок':'')+(completedRecords.length?' · последний: '+result(completedRecords.at(-1),exercise.recording):'');const collapsed=!body.hidden;body.hidden=collapsed;summary.hidden=!collapsed;toggle.textContent=collapsed?'Развернуть':'Свернуть';toggle.setAttribute('aria-expanded',String(!collapsed));if(collapsed)collapsedExercises.add(exercise.id);else collapsedExercises.delete(exercise.id)},'text-button collapse-exercise');toggle.setAttribute('aria-expanded',String(!folded));head.append(toggle);card.append(summary,body);const cardRoot=card;
+ const up=btn('↑',()=>group?moveGroupMember(group,exercise,-1):moveFlowItem('e:'+exercise.id,-1),'icon-button','Поднять '+exerciseLabel(exercise)),down=btn('↓',()=>group?moveGroupMember(group,exercise,1):moveFlowItem('e:'+exercise.id,1),'icon-button','Опустить '+exerciseLabel(exercise));up.disabled=peerIndex===0;down.disabled=peerIndex===peers.length-1;
+ const remove=btn('Убрать упражнение',()=>{if((exercise.records.some(model.filled)||exercise.note)&&!confirm('Убрать «'+exerciseLabel(exercise)+'»?'))return;const owner=draft.sections.find(s=>s.id===section.id);owner.exercises=owner.exercises.filter(e=>e.id!==exercise.id);if(group?.order)group.order=group.order.filter(id=>id!==exercise.id);syncDraftOrder()},'text-button','Убрать '+exerciseLabel(exercise));card.append(head);const body=el('div','','exercise-body');const folded=collapsedExercises.has(exercise.id);body.hidden=folded;const actual=exercise.records.filter(model.isActual),lastActual=actual.at(-1),summary=el('p',actual.reduce((n,r)=>n+model.setCount(r),0)+' подходов записано'+(exercise.records.some(r=>r.pending)?' · '+exercise.records.filter(r=>r.pending).length+' заготовок':'')+(lastActual?' · последний: '+result(lastActual,exercise.recording):''),'collapsed-summary');summary.hidden=!folded;const toggle=btn(folded?'Развернуть':'Свернуть',()=>{const completedRecords=exercise.records.filter(model.isActual);summary.textContent=completedRecords.reduce((n,r)=>n+model.setCount(r),0)+' подходов записано'+(exercise.records.some(r=>r.pending)?' · '+exercise.records.filter(r=>r.pending).length+' заготовок':'')+(completedRecords.length?' · последний: '+result(completedRecords.at(-1),exercise.recording):'');const collapsed=!body.hidden;body.hidden=collapsed;summary.hidden=!collapsed;toggle.textContent=collapsed?'Развернуть':'Свернуть';toggle.setAttribute('aria-expanded',String(!collapsed));if(collapsed)collapsedExercises.add(exercise.id);else collapsedExercises.delete(exercise.id)},'text-button collapse-exercise');toggle.setAttribute('aria-expanded',String(!folded));head.append(toggle);card.append(summary,body);const cardRoot=card;
  if(exercise.variant)body.append(el('p',exercise.variant,'group-tag'));
  const preparing=$('#block-workspace').hasAttribute('data-preparing');
  if(preparing){
@@ -1191,7 +1192,7 @@ function renderCompactEntry(){
  const entry=selectedWorkspaceEntry(entries,state);
  const {exercise,group}=entry;
  select.replaceChildren(...entries.map((item,index)=>{
-  const label=item.exercise.name+(item.group?' · '+item.group.name:'')+(item.exercise.variant?' · '+item.exercise.variant:'');
+  const label=exerciseLabel(item.exercise)+(item.group?' · '+item.group.name:'')+(item.exercise.variant?' · '+item.exercise.variant:'');
   return new Option((entries.length>1?(index+1)+'. ':'')+label,item.exercise.id);
  }));
  select.value=exercise.id;
@@ -1377,7 +1378,7 @@ function renderCompactEntry(){
   }
   if(!form.hidden&&!form.contains(document.activeElement))(action===fail?fail:save).focus({preventScroll:true});
   focusLogRecord(record.id,false,!workout);
-  $('#record-feedback').textContent='Записано: '+exercise.name+' · '+(round?'круг '+round:'подход '+(exercise.records.indexOf(record)+1));
+  $('#record-feedback').textContent='Записано: '+exerciseLabel(exercise)+' · '+(round?'круг '+round:'подход '+(exercise.records.indexOf(record)+1));
  }
  form.onsubmit=event=>{event.preventDefault();commit(clone(candidate),event.submitter||save)};
  repeat.onclick=()=>{
@@ -1432,7 +1433,7 @@ function renderRecordTable(exercise,def,records=exercise.records,circuit=false,r
  for(const key of keys)if(!columns.includes(key)&&records.some(r=>r[key]!=null&&r[key]!==''))columns.push(key);
  if(records.some(r=>r.sets!==undefined))columns.push('sets');
  const wrap=el('div','','log-table-wrap'),table=el('table','','log-table'),head=el('thead'),headers=el('tr');
- table.setAttribute('aria-label',exercise.name);
+ table.setAttribute('aria-label',exerciseLabel(exercise));
  for(const label of [circuit?'Круг':'№',...columns.map(key=>recordCaption(exercise,def,key)),...(attempts?['Результат']:[])]){
   const cell=el('th',label);cell.scope='col';headers.append(cell);
  }
@@ -1449,7 +1450,7 @@ function renderRecordTable(exercise,def,records=exercise.records,circuit=false,r
   if(readOnly)first.textContent=String(number)+(state?' · '+state:'');
   else{
    const edit=btn(String(number),()=>openRecordEditor(exercise,record,def,number,circuit),'log-edit',
-    'Редактировать '+(circuit?'круг ':'подход ')+number+' · '+exercise.name+(state?' · '+state:''));
+    'Редактировать '+(circuit?'круг ':'подход ')+number+' · '+exerciseLabel(exercise)+(state?' · '+state:''));
    if(state)edit.append(el('span',state));
    first.append(edit);
    row.onclick=event=>{if(!event.target.closest('button'))edit.click()};
@@ -1487,7 +1488,7 @@ function openRecordEditor(exercise,record,def,number,circuit){
  const workout=draft,changed=clone(record);
  const recordIndex=()=>draft===workout&&draft.sections.some(section=>section.exercises.includes(exercise))
   ?exercise.records.indexOf(record):-1;
- $('#record-title').textContent=exercise.name+' · '+(circuit?'круг ':'подход ')+number;
+ $('#record-title').textContent=exerciseLabel(exercise)+' · '+(circuit?'круг ':'подход ')+number;
  dialog.dataset.section=currentBlock;
  fields.replaceChildren();
  fields.classList.remove('with-sets');
@@ -1720,7 +1721,7 @@ const historyView=Hybrid.historyView.create($('#history-view'),{
 const weeklyView=Hybrid.weeklyView.create($('#plan-view'),$('#weekly-hint'),$('#plan-exchange'),{
  read:()=>({...weeklyData,history,draft,catalog,available:!!ready&&supportsTimers()&&!writeBlocked}),
  exercises:()=>{
-  const choices=new Map(allProfiles().map(profile=>[profile.id,{...profile,sectionId:blockId(profile.sectionId,profile.id)}]));
+  const choices=new Map(allProfiles().map(profile=>[profile.id,{...profile,name:Hybrid.exerciseDisplayName(profile.id,profile.name),sectionId:blockId(profile.sectionId,profile.id)}]));
   for(const entry of catalog){
    const profile=choices.get(entry.id);
    if(profile)choices.set(entry.id,{...profile,recording:entry.recording,bodyweight:entry.bodyweight,equipment:entry.equipment,
