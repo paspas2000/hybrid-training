@@ -335,7 +335,7 @@ window.Hybrid = {
   h.sections = [
     {...h.sections.find(section => section.id === 'skill'), number: 'A', title: 'Мощность'},
     {id: 'lower', number: 'B', title: 'Сила ног', subtitle: 'Фронтальный присед и тяга трэп-грифа.', exercises: lowerExercises},
-    {id: 'upper', number: 'C', title: 'Сила верха', subtitle: 'Жим лёжа, подтягивания и тяга в наклоне.', exercises: upperExercises},
+    {id: 'upper', number: 'C', title: 'Сила верха', subtitle: 'Жим лёжа, армейский жим, подтягивания и тяга в наклоне.', exercises: upperExercises},
     {...capacity, number: 'D', title: 'Прикладная сила', subtitle: 'Фермерская прогулка.'},
     {...anaerobic, number: 'E', title: 'Работоспособность', subtitle: 'Интенсивный бег и восстановление.'},
     {...h.sections.find(section => section.id === 'endurance'), number: 'F', title: 'Выносливость', subtitle: 'Продолжительный спокойный бег.'}
@@ -344,7 +344,7 @@ window.Hybrid = {
   const active = {
     skill: ['barbell-snatch', 'clean-and-jerk', h.explosiveLiftId, h.muscleUpId],
     lower: ['front-squat', 'trap-bar-deadlift'],
-    upper: ['bench', 'pullup', 'row'],
+    upper: ['bench', 'press', 'pullup', 'row'],
     capacity: ['trap-bar-farmer-carry'],
     anaerobic: ['interval-run'],
     endurance: ['run']
@@ -353,7 +353,7 @@ window.Hybrid = {
   // Keep the former mapping for combined blocks in old journals.
   const archivedBlocks = new Map([
     ['deadlift','lower'], ['zercher-squat','lower'], ['romanian-deadlift','lower'],
-    ['press','upper'], ['lu-raise','upper'], ['farmer','capacity'], ['suitcase-carry','capacity'],
+    ['lu-raise','upper'], ['farmer','capacity'], ['suitcase-carry','capacity'],
     ['burpee','anaerobic'], ['kb-rotational-swing','anaerobic']
   ]);
   h.journalBlock = id => h.catalogGroupsForExercise(id)[0]?.sectionId ?? archivedBlocks.get(id);

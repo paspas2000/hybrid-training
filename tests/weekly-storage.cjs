@@ -102,8 +102,8 @@ vm.runInContext(
   "const exchangeRevision = exchangeState.plans[0].revisions[0];", context);
 const exchange = expression => vm.runInContext(expression, context);
 assert.deepEqual(Array.from(exchange('exchanged.goals.map(goal=>goal.block)')),
-  ['skill','lower','upper','capacity','anaerobic','skill','lower','upper','upper','skill','skill','endurance']);
-for(const index of [9,10]) {
+  ['skill','lower','upper','capacity','anaerobic','skill','lower','upper','upper','skill','skill','upper','endurance']);
+for(const index of [9,10,11]) {
   assert.throws(()=>exchange(`weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,goals:[
     {...exchanged.goals[${index}],intensity:{weightKg:5,basis:'implement'}}]}))`),/общий вес/);
 }
@@ -176,3 +176,17 @@ assert.throws(()=>exchange('fullBackup.validate({...snapshot21,storageVersion:8}
 assert.throws(()=>exchange('weeklyStorage.parsePlanFile(JSON.stringify({...file21,goals:rev21.goals.concat(rev21.goals[5])}))'),/повторяющийся/);
 assert.throws(()=>exchange('Hybrid.storageModel.validateGoal({...rev21.goals[9],intensity:{workMs:1000,restMs:0}})'));
 console.log('PASS: 21 December plan imports and round-trips all 11 goals without merging.');
+
+context.revisedDecember = fs.readFileSync('examples/weekly-plan-2026-12-21-revised.json','utf8');
+exchange(`
+  const revised = weeklyStorage.parsePlanFile(revisedDecember);
+  const updatedDecember = weeklyStorage.importPlan(state21,revised,rev21.id,[],file21.weekStart,uid,at);
+  const editions = updatedDecember.plans[0].revisions;
+`);
+assert.equal(exchange('editions.length'),2);
+assert.equal(exchange('editions[1].goals.length'),11);
+for (const [index,file] of [context.december,context.revisedDecember].entries()) {
+  assert.deepEqual(JSON.parse(exchange('JSON.stringify(weeklyStorage.exportPlan(file21.weekStart,editions['+index+']))')),JSON.parse(file));
+}
+assert.throws(()=>exchange("weeklyStorage.previewPlan({catalog:[{id:'press',status:'hidden'}]},revised,file21.weekStart)"),/скрыто/);
+console.log('PASS: revised December plan preserves the original and imports 11 goals including press.');

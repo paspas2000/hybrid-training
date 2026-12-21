@@ -1,0 +1,112 @@
+{
+  "app": "hybrid-training",
+  "kind": "weekly-plan",
+  "schemaVersion": 1,
+  "weekStart": "2026-12-21",
+  "plannedSessions": 2,
+  "goals": [
+    {
+      "exerciseId": "explosive-barbell-lift",
+      "block": "skill",
+      "metric": "successfulAttempts",
+      "target": 9,
+      "intensity": {
+        "weightKg": 50,
+        "basis": "total"
+      }
+    },
+    {
+      "exerciseId": "custom:44b3a432-e485-4ea8-b599-2f78438b2a8b",
+      "block": "skill",
+      "metric": "successfulAttempts",
+      "target": 9,
+      "intensity": {
+        "weightKg": 0,
+        "basis": "added"
+      }
+    },
+    {
+      "exerciseId": "front-squat",
+      "block": "lower",
+      "metric": "reps",
+      "target": 6,
+      "intensity": {
+        "weightKg": 90,
+        "basis": "total"
+      }
+    },
+    {
+      "exerciseId": "trap-bar-deadlift",
+      "block": "lower",
+      "metric": "reps",
+      "target": 10,
+      "intensity": {
+        "weightKg": 140,
+        "basis": "total"
+      }
+    },
+    {
+      "exerciseId": "bench",
+      "block": "upper",
+      "metric": "reps",
+      "target": 9,
+      "intensity": {
+        "weightKg": 80,
+        "basis": "total"
+      }
+    },
+    {
+      "exerciseId": "press",
+      "block": "upper",
+      "metric": "reps",
+      "target": 6,
+      "intensity": {
+        "weightKg": 50,
+        "basis": "total"
+      }
+    },
+    {
+      "exerciseId": "pullup",
+      "block": "upper",
+      "metric": "reps",
+      "target": 10,
+      "intensity": {
+        "weightKg": 30,
+        "basis": "added"
+      }
+    },
+    {
+      "exerciseId": "row",
+      "block": "upper",
+      "metric": "reps",
+      "target": 18
+    },
+    {
+      "exerciseId": "trap-bar-farmer-carry",
+      "block": "capacity",
+      "metric": "distanceM",
+      "target": 240,
+      "intensity": {
+        "weightKg": 140,
+        "basis": "total"
+      }
+    },
+    {
+      "exerciseId": "interval-run",
+      "block": "anaerobic",
+      "metric": "reps",
+      "target": 8,
+      "mode": "sprints"
+    },
+    {
+      "exerciseId": "run",
+      "block": "endurance",
+      "metric": "distanceM",
+      "target": 4667,
+      "mode": "treadmill",
+      "intensity": {
+        "speedKmh": 8
+      }
+    }
+  ]
+}

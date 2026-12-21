@@ -8,7 +8,7 @@ assert(!h.exerciseProfiles['zercher-squat'].patterns.includes('carry'));assert.n
 
 
 for(const id of ['single-leg-hop','direction-jump','jump-lunge','swim','handstand'])assert.equal(h.libraryStatus[id],'hidden',id);
-assert.deepEqual(Array.from(h.activeExerciseIds),['barbell-snatch','clean-and-jerk','explosive-barbell-lift',h.muscleUpId,'front-squat','trap-bar-deadlift','bench','pullup','row','trap-bar-farmer-carry','interval-run','run']);
+assert.deepEqual(Array.from(h.activeExerciseIds),['barbell-snatch','clean-and-jerk','explosive-barbell-lift',h.muscleUpId,'front-squat','trap-bar-deadlift','bench','press','pullup','row','trap-bar-farmer-carry','interval-run','run']);
 for(const id of ids)assert.equal(h.libraryStatus[id],h.activeExerciseIds.includes(id)?'main':'hidden',id);
 assert.equal(h.catalogGroups.length,6);assert.equal(new Set(h.catalogGroups.map(g=>g.id)).size,6);
 assert.deepEqual(Array.from(h.sections,s=>h.catalogGroups.filter(g=>g.sectionId===s.id).length),[1,1,1,1,1,1]);

@@ -84,7 +84,7 @@ async function main() {
       await view.goto(url);
       await ready(view);
       await view.evaluate(()=>Hybrid.db.catalog([Hybrid.backup.validateDefinition({
-        id:'press',name:'Жим стоя',fields:['weightKg','reps'],distanceUnit:'m',volumeEnabled:false,status:'hidden'
+        id:'dip',name:'Отжимания на брусьях',fields:['weightKg','reps'],distanceUnit:'m',volumeEnabled:false,status:'hidden'
       })]));
       await view.reload();
       await ready(view);
@@ -92,8 +92,10 @@ async function main() {
       file.weekStart = await view.evaluate(()=>Hybrid.weeklyPlan.shiftDay(Hybrid.weeklyPlan.weekStart(),7));
       await nav(view,'plan');
       await view.locator('#weekly-add').click();
-      assert.equal(await view.locator('#weekly-goals-input option[value=press]').count(),0);
+      assert.equal(await view.locator('#weekly-goals-input option[value=dip]').count(),0);
       const newGoal=view.locator('#weekly-goals-input > :last-child');
+      await newGoal.locator('select').first().selectOption('press');
+      assert.match(await newGoal.innerText(),/Общий вес, кг/);
       await newGoal.locator('select').first().selectOption('interval-run');
       assert.equal(await newGoal.locator('[data-goal-field=mode]').inputValue(),'sprints');
       await newGoal.locator('[data-goal-field=mode]').selectOption('timer');
@@ -113,7 +115,7 @@ async function main() {
         [{...file,goals:[{...file.goals[0],exerciseId:'guess'}]},/актуального каталога/],
         [{...file,goals:[{...file.goals[1],exerciseId:'squat'}]},/актуального каталога/],
         [{...file,goals:[{...file.goals[1],exerciseId:'bench'}]},/актуального каталога/],
-        [{...file,goals:[{...file.goals[2],exerciseId:'press'}]},/актуального каталога/],
+        [{...file,goals:[{...file.goals[2],exerciseId:'dip'}]},/актуального каталога/],
         [{...file,goals:[{...file.goals[0],intensity:{weightKg:-1,basis:'total'}}]},/число/]
       ]) {
         await upload(invalid);
@@ -123,7 +125,7 @@ async function main() {
       }
       await upload(file);
       await apply.waitFor();
-      assert.equal(await view.locator('#weekly-import-preview li').count(),12);
+      assert.equal(await view.locator('#weekly-import-preview li').count(),13);
       assert.deepEqual(await snapshot(view),initial);
       await apply.click();
       await status.getByText('План импортирован.',{exact:true}).waitFor();

@@ -54,6 +54,7 @@ function renderLibrarySettings(){const root=$('#personalization');if(!root)retur
  const recordingHint={
   'interval-run':'Ускорения или интервальный таймер.',
   'trap-bar-farmer-carry':'Укажи суммарный вес всех переносимых снарядов.',
+  press:'Укажи общий вес штанги вместе с грифом и число повторений.',
   'trap-bar-deadlift':'Укажи общий вес вместе с трэп-грифом.',
   [Hybrid.muscleUpId]:'Успешные повторения и дополнительный вес при наличии.',
   [Hybrid.explosiveLiftId]:'Общий вес штанги и успешные повторения.'
@@ -1069,7 +1070,7 @@ function recordCaption(exercise,def,key,record){
  if(key==='sets')return 'Подходов';
  if(key==='durationSec')return 'Время';
  if(key==='weightKg'){
-  if((exercise.exerciseId==='trap-bar-deadlift'||exercise.exerciseId===Hybrid.explosiveLiftId)&&exercise.recording?.weight==='total')return 'Общий вес, кг';
+  if((exercise.exerciseId==='press'||exercise.exerciseId==='trap-bar-deadlift'||exercise.exerciseId===Hybrid.explosiveLiftId)&&exercise.recording?.weight==='total')return 'Общий вес, кг';
   return exercise.recording?Hybrid.recording.weightLabel(exercise.recording)
    :record?'Вес, кг · '+(basisNames[record.weightBasis]||'как записано'):'Вес, кг';
  }
@@ -1754,7 +1755,7 @@ function addExercise(id,name){
   toast('Упражнение недоступно в этом разделе каталога.');
   return;
  }
- if(pickerGroupId){const g=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!g)return;if(groupMembers(draft,g).some(m=>m.exercise.exerciseId===id)){toast('Уже в комплексе');return}}if(count(draft)>=100){toast('Максимум 100 упражнений.');return}ensureDraftOrder();const def=definition(id,name),record=makeRecord();if(def.bodyweight)record.bodyweightMode='self';const exercise={id:uid(),exerciseId:id,name,note:'',recording:Hybrid.recording.resolve(id.startsWith('trap-bar-')||Hybrid.powerReps(id)?{id}:def),records:[record]};if(def.defaultVariant&&!(id==='run'&&def.defaultVariant==='Интервалы'))exercise.variant=def.defaultVariant;if(pickerGroupId){const group=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!group)return;exercise.groupId=group.id;if(group.entryMode==='rounds')record.circuitRound=circuitRounds.get(group.id)||1;group.order??=groupMembers(draft,group).map(item=>item.exercise.id);group.order.push(exercise.id)}else draft.order.push('e:'+exercise.id);draft.sections.find(s=>s.id===exerciseSection(id).id).exercises.push(exercise);compactState().selected.set(exerciseSection(id).id,exercise.id);saveDraft();renderToday();if(pickerGroupId){renderPicker();$('#close-picker').textContent='Готово'}else $('#picker').close()}
+ if(pickerGroupId){const g=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!g)return;if(groupMembers(draft,g).some(m=>m.exercise.exerciseId===id)){toast('Уже в комплексе');return}}if(count(draft)>=100){toast('Максимум 100 упражнений.');return}ensureDraftOrder();const def=definition(id,name),record=makeRecord();if(def.bodyweight)record.bodyweightMode='self';const exercise={id:uid(),exerciseId:id,name,note:'',recording:Hybrid.recording.resolve(id==='press'||id.startsWith('trap-bar-')||Hybrid.powerReps(id)?{id}:def),records:[record]};if(def.defaultVariant&&!(id==='run'&&def.defaultVariant==='Интервалы'))exercise.variant=def.defaultVariant;if(pickerGroupId){const group=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!group)return;exercise.groupId=group.id;if(group.entryMode==='rounds')record.circuitRound=circuitRounds.get(group.id)||1;group.order??=groupMembers(draft,group).map(item=>item.exercise.id);group.order.push(exercise.id)}else draft.order.push('e:'+exercise.id);draft.sections.find(s=>s.id===exerciseSection(id).id).exercises.push(exercise);compactState().selected.set(exerciseSection(id).id,exercise.id);saveDraft();renderToday();if(pickerGroupId){renderPicker();$('#close-picker').textContent='Готово'}else $('#picker').close()}
 function showWorkoutTime(workout){
  switchView('stats');
  statsView.showWorkoutTime(workout.id);

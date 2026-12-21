@@ -563,3 +563,16 @@ console.log('PASS: historical interval evidence, one-second boundary, manual ove
  assert.equal(progress([one],{exerciseId,block,metric:'activeMs',period:'all',end:start}).protocols.length,2);
  console.log('PASS: independent load thresholds, separated sprints, partial phases, corrections, weighted speed and legacy protocols.');
 }
+
+{
+ const goal=JSON.parse(fs.readFileSync('examples/weekly-plan-2026-12-21-revised.json','utf8')).goals.find(g=>g.exerciseId==='press');
+ const old=w('2026-12-21',sec('strength',ex('press',[{weightKg:50,reps:3}],{name:'Жим стоя'})));
+ const current=w('2026-12-22',sec('upper',ex('press',[{weightKg:50,reps:3}],{recording:h.recording.defaults.press})));
+ const history=[old,current];
+ const summary=h.weeklyPlan.summarize(old.date,{plannedSessions:2,goals:[goal]},history,[]);
+ assert.equal(summary.goals[0].onTarget.fact,6);
+ const result=progress(history,{exerciseId:'press',block:'upper',metric:'volume',period:'all',end:current.date,allSeries:true});
+ assert.deepEqual(Array.from(result.allSeries.flatMap(series=>series.points),point=>point.value),[150,150]);
+ assert.equal(old.sections[0].exercises[0].name,'Жим стоя');
+ console.log('PASS: press retains both legacy strength and current upper results in W5 and W6.');
+}

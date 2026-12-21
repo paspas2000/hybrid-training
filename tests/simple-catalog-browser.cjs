@@ -1,6 +1,6 @@
 const {openDetails}=require('./log-ui.cjs');
 const { waitForAsync } = require('./storage-wait.cjs');
-const {openRecord,beginEntry}=require('./log-ui.cjs');
+const {openRecord,beginEntry,writeResult}=require('./log-ui.cjs');
 const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 (async()=>{const root=process.cwd(),server=http.createServer((req,res)=>{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);const file=path.join(root,pathname==='/'?'index.html':pathname);if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return}fs.readFile(file,(err,data)=>{if(err){res.writeHead(404).end();return}res.setHeader('Content-Type',({'.js':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json'})[path.extname(file)]||'text/plain');res.end(data)})});await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;try{browser=await chromium.launch({channel:process.env.HYBRID_BROWSER||'chrome',headless:true, chromiumSandbox: true});const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>!document.querySelector('#workout-date').disabled);page.on('dialog',d=>d.accept());const open=async id=>{if(await page.locator('#back-blocks').isVisible())await page.locator('#back-blocks').click();await page.locator('.block-tile[data-section="'+id+'"]').click()};const picker=async()=>{await page.locator('#add-exercise').click()};const add=async name=>{await picker();await page.locator('#exercise-search').fill(name);await page.locator('.exercise-option').filter({hasText:name}).first().click()};
@@ -44,7 +44,20 @@ assert.equal(await intervalExercise.inputValue(),'interval-run');
 assert.deepEqual(await optionIds('#interval-exercises select'),['interval-run']);
 await open('upper');await add('Тяга в наклоне');await beginEntry(page);
 await page.locator('#compact-fields input').nth(1).fill('5');await page.locator('#compact-save').click();
+await page.waitForFunction(()=>!document.querySelector('#compact-entry').hasAttribute('data-saving'));
+await add('Армейский жим');
+await writeResult(page,{weightKg:50,reps:5});
+await page.waitForFunction(()=>!document.querySelector('#compact-entry').hasAttribute('data-saving'));
+const pressEditor=await openRecord(page);
+assert.match(await pressEditor.innerText(),/Общий вес, кг/);
+await pressEditor.locator('[data-field=reps]').fill('6');
+await page.locator('#record-save').click();
 await page.locator('#finish').click();await page.waitForFunction(()=>!document.querySelector('#history-view').hidden);
+const press=await page.evaluate(async()=>(await Hybrid.db.read()).history[0].sections
+ .find(section=>section.id==='upper').exercises.find(e=>e.exerciseId==='press'));
+assert.equal(press.recording.equipment,'barbell');
+assert.equal(press.recording.weight,'total');
+assert.deepEqual(press.records.map(r=>[r.weightKg,r.reps]),[[50,6]]);
 const customId='row';
 await page.locator('[data-view=data]').click();await openDetails(page,'#library-settings-panel');
 await page.locator('#profile-exercise').selectOption(customId);

@@ -142,15 +142,15 @@
             fields.append(labelled('Работа, км/ч',workSpeed),labelled('Отдых, км/ч',restSpeed));
           }
         } else if (block) {
-          const trapBar = exercise.value === 'trap-bar-deadlift' || exercise.value === 'trap-bar-farmer-carry';
-          const profile = Hybrid.recording.resolve(trapBar || Hybrid.powerReps(exercise.value) ? {id:exercise.value} : { ...entry, id: exercise.value });
+          const totalWeight = ['press','trap-bar-deadlift','trap-bar-farmer-carry'].includes(exercise.value);
+          const profile = Hybrid.recording.resolve(totalWeight || Hybrid.powerReps(exercise.value) ? {id:exercise.value} : { ...entry, id: exercise.value });
           if (block !== 'capacity' && !['added', 'implement', 'total'].includes(profile.weight) && !intensity.basis) return;
           const basis = intensity.basis ?? (
             Hybrid.bodyweightIds.includes(exercise.value) || profile.weight === 'added' ? 'added' :
               profile.weight === 'implement' ? 'implement' : 'total');
           const weight = numeric('weight', intensity.weightKg);
           Object.assign(row.goal, { basis, weight });
-          fields.append(labelled((trapBar || exercise.value === Hybrid.explosiveLiftId) && basis === 'total' ? 'Общий вес, кг' : basis === 'implement' ? 'Вес одного снаряда, кг' :
+          fields.append(labelled((totalWeight || exercise.value === Hybrid.explosiveLiftId) && basis === 'total' ? 'Общий вес, кг' : basis === 'implement' ? 'Вес одного снаряда, кг' :
             basis === 'added' ? 'Доп. вес, кг (0 — свой вес)' : 'Вес, кг', weight));
         }
       }
