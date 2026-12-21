@@ -114,10 +114,9 @@
     const weight = body || rawWeight === null ? null : basis === 'total' || !basis && !profile
       ? rawWeight : basis.startsWith('implement:') ? rawWeight * profile.implements : null;
     const olympic = model.olympicExercise(exercise);
-    const muscleUp = id === Hybrid.muscleUpId;
     const outcome = model.attemptOutcome(exercise, record);
     const observed = outcome.successful + outcome.failed > 0;
-    const count = muscleUp || !olympic && !observed ? (reps === 0 ? 0 : sets) : outcome.successful;
+    const count = !olympic && !observed ? (reps === 0 ? 0 : sets) : outcome.successful;
     const duration = amount(record.durationSec);
     const rounds = amount(record.rounds);
     const volumeReps = reps === null ? null : reps * count;
@@ -126,7 +125,7 @@
       basis, body, bodyweightMode, rawWeight, weight, olympic, outcome, count, distance, reps, sets,
       implements: profile?.implements ?? null,
       values: {
-        successfulAttempts: muscleUp ? volumeReps : observed ? outcome.successful : null,
+        successfulAttempts: Hybrid.powerReps(id) ? volumeReps : observed ? outcome.successful : null,
         reps: volumeReps, sets: olympic && !observed ? null : count,
         volume: volumeWeight === null || volumeReps === null ? null : volumeWeight * volumeReps,
         distanceM: distance === null ? null : distance * sets,

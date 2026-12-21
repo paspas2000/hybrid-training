@@ -55,6 +55,10 @@
     if (!Hybrid.catalogExerciseIds(goal.block, catalog).includes(goal.exerciseId)) {
       throw Error('Упражнение «' + goal.exerciseId + '» отсутствует в указанном блоке актуального каталога.');
     }
+    if (Hybrid.powerReps(goal.exerciseId) && goal.intensity &&
+        goal.intensity.basis !== Hybrid.recording.defaults[goal.exerciseId].weight) {
+      throw Error('Для подъёмов укажи общий вес, для выходов силой — дополнительный.');
+    }
     if (goal.exerciseId === 'trap-bar-deadlift' && goal.intensity && goal.intensity.basis !== 'total') {
       throw Error('Для тяги трэп-грифа укажи общий вес вместе с грифом.');
     }

@@ -169,8 +169,9 @@
     const { block='skill', exerciseId='', period='rolling28', references=[] } = options;
     let metrics = (definitions[block] || []).map(([id,label,unit,kind='result']) => ({id,label,unit,kind}));
     if (exerciseId === 'interval-run') metrics = metrics.filter(item => ['activeMs','rounds'].includes(item.id));
-    if (block === 'skill') metrics = exerciseId === h.muscleUpId
-      ? [metrics.find(item => item.id === 'reps'), ...metrics.filter(item => item.kind === 'load')]
+    if (block === 'skill') metrics = h.powerReps(exerciseId)
+      ? metrics.filter(item => item.id === 'reps' || item.kind === 'load' ||
+          exerciseId === h.explosiveLiftId && item.id === 'weight')
       : metrics.filter(item => item.id !== 'reps');
     const metric = metrics.some(item => item.id === options.metric) ? options.metric : metrics[0]?.id;
     const load = metrics.find(item=>item.id===metric)?.kind === 'load';
@@ -250,7 +251,7 @@
         const basis = body ? (mode === 'unknown' ? 'режим отягощения не указан' : 'свой вес: ' + mode) : h.recording.basisLabel(fact.basis);
         const strength = block === 'lower' || block === 'upper';
         const byWeight = metric === 'successRate' || metric === 'distanceByWeight' ||
-          block === 'capacity' && metric === 'distance' || (strength || exerciseId === h.muscleUpId) && metric === 'reps';
+          block === 'capacity' && metric === 'distance' || (strength || h.powerReps(exerciseId)) && metric === 'reps';
         const fixed = byWeight ? mode === 'self' ? 0 : rawWeight :
           metric === 'weight' && strength ? reps : metric === 'weight' && block === 'capacity' ? distance : undefined;
         const fixedUnit = byWeight ? ' кг' : strength ? ' повт.' : ' м';
@@ -288,7 +289,7 @@
         // Keep unknown measurements in series where they are material, without
         // selecting an empty weighted series ahead of observed successful lifts.
         if (measurement?.value === null && !['volume','workingVolume','distance','distanceTotal','distanceByWeight','repsTotal'].includes(metric)) continue;
-        add(fact,series,measurement,{maximum:metric==='weight'||metric==='reps',individual:block==='capacity'&&metric==='distance'});
+        add(fact,series,measurement,{maximum:metric==='weight'||metric==='reps'&&!(block==='skill'&&h.powerReps(exerciseId)),individual:block==='capacity'&&metric==='distance'});
       }
     }
     const protocol = protocols.has(options.protocol) ? options.protocol : protocols.keys().next().value ?? null;

@@ -254,9 +254,12 @@ window.Hybrid = {
   h.exerciseQualities['interval-run'] = {primary:['anaerobic'],secondary:['aerobic']};
   Object.assign(h.exerciseProfiles['interval-run'], {primaryQualities:['anaerobic'],secondaryQualities:['aerobic']});
   addExercise('trap-bar-deadlift', 'Тяга трэп-грифа', 'strength', 'deadlift', {...h.recording.defaults.deadlift});
+  const explosiveLiftId = h.explosiveLiftId = 'explosive-barbell-lift';
+  addExercise(explosiveLiftId, 'Взрывные подъёмы штанги', 'skill', 'clean', {...h.recording.defaults.clean});
   const muscleUpId = h.muscleUpId = 'custom:44b3a432-e485-4ea8-b599-2f78438b2a8b';
-  addExercise(muscleUpId, 'Выход силой', 'skill', 'pullup', {...h.recording.defaults.pullup});
+  addExercise(muscleUpId, 'Выходы силой на перекладине', 'skill', 'pullup', {...h.recording.defaults.pullup});
   h.bodyweightIds.push(muscleUpId);
+  h.powerReps = id => id === explosiveLiftId || id === muscleUpId;
   addExercise('dumbbell-press', 'Жим гантелей стоя', 'strength', 'kb-press', {...h.recording.defaults['kb-press'], equipment: 'dumbbell', implements: 2});
   addExercise('suitcase-carry', 'Перенос в одной руке', 'capacity', 'farmer', {...h.recording.defaults.farmer, implements: 1});
   for (const id of ['suitcase-carry', 'shoulder-carry']) {
@@ -339,7 +342,7 @@ window.Hybrid = {
   ];
   h.legacySections = [{...oldStrength, title: 'Сила — старые записи'}];
   const active = {
-    skill: ['barbell-snatch', 'clean-and-jerk'],
+    skill: ['barbell-snatch', 'clean-and-jerk', h.explosiveLiftId, h.muscleUpId],
     lower: ['front-squat', 'trap-bar-deadlift'],
     upper: ['bench', 'pullup', 'row'],
     capacity: ['trap-bar-farmer-carry'],

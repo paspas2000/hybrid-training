@@ -157,6 +157,15 @@ const muscle=result([session('muscle','2027-01-02','skill',h.muscleUpId,[
 assert.equal(muscle.protocols.length,2);
 assert.deepEqual(Array.from(muscle.allSeries.flatMap(series=>series.points),point=>point.value),[5,3]);
 assert(!muscle.metrics.some(metric=>metric.id==='successRate'));
+const explosiveData=[session('bar','2027-01-02','skill',h.explosiveLiftId,[
+  {weightBasis:'total',weightKg:50,reps:3,sets:2},{weightBasis:'total',weightKg:50,reps:2}
+])];
+const explosive=result(explosiveData,'skill',h.explosiveLiftId,'reps');
+assert.equal(explosive.points[0].value,8);
+assert(!explosive.metrics.some(metric=>metric.id==='successRate'));
+assert.equal(result(explosiveData,'skill',h.explosiveLiftId,'volume').points[0].value,400);
+const powerExport=h.analyticsExport.build({history:explosiveData},'2027-01-02','2027-01-02T18:00:00Z');
+assert.equal(powerExport.progress.exercises[0].periods[0].metrics.find(m=>m.id==='reps').series[0].points[0].value,8);
 const strengthData=[
   session('s1','2026-12-28','upper','bench',[{weightKg:80,weightBasis:'total',reps:5}]),
   session('s2','2026-12-30','upper','bench',[{weightKg:80,weightBasis:'total',reps:5,sets:3},{weightKg:80,weightBasis:'total',reps:4}]),

@@ -161,6 +161,26 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   await screenshot('03-a-attempts');
 
   assert.deepEqual((await db()).history[0], historical);
+  await add('explosive-barbell-lift','Взрывные подъёмы штанги');
+  await writeResult(page,{weightKg:50,reps:3,sets:2});
+  const [bar] = await expectRecords('skill','explosive-barbell-lift',1);
+  assert.equal(bar.sets,2);
+  assert.equal(bar.weightBasis,'total');
+  await settle();
+  const barEditor=await openRecord(page,page.locator('[data-record="'+bar.id+'"]'));
+  await barEditor.locator('[data-field=weightKg]').fill('');
+  await barEditor.locator('#record-save').click();
+  assert.match(await barEditor.locator('#record-error').innerText(),/общий вес/);
+  await barEditor.locator('[data-field=weightKg]').fill('55');
+  await barEditor.locator('[data-field=reps]').fill('4');
+  await barEditor.locator('#record-save').click();
+  await waitForAsync(page,async()=> (await Hybrid.db.read()).draft.sections[0].exercises
+    .find(e=>e.exerciseId===Hybrid.explosiveLiftId).records.some(r=>Number(r.reps)===4&&r.sets===2));
+  await add(muscle,'Выходы силой на перекладине');
+  await writeResult(page,{reps:4});
+  await writeResult(page,{reps:2,addedWeightKg:5});
+  const exits = await expectRecords('skill',muscle,2);
+  assert.deepEqual(exits.map(r=>[Number(r.reps),r.bodyweightMode]),[[4,'self'],[2,'weighted']]);
   await screenshot('04-a-muscle-up');
 
   await open('upper');
@@ -235,7 +255,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 
   await page.locator('[data-view=data]').click();
   await openDetails(page,'#library-settings-panel');
-  assert.equal(await page.locator('#profile-exercise option').evaluateAll((opts,id)=>opts.some(o=>o.value===id),muscle),false);
+  assert.equal(await page.locator('#profile-exercise option').evaluateAll((opts,id)=>opts.some(o=>o.value===id),muscle),true);
   await page.locator('#profile-exercise').selectOption('trap-bar-farmer-carry');
   assert(await page.getByText('Укажи суммарный вес всех переносимых снарядов.', { exact: true }).isVisible());
   assert.equal(await page.locator('#profile-form #recording-type').count(), 0);

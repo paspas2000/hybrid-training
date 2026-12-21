@@ -121,7 +121,7 @@ async function main() {
       }
       await upload(file);
       await apply.waitFor();
-      assert.equal(await view.locator('#weekly-import-preview li').count(),10);
+      assert.equal(await view.locator('#weekly-import-preview li').count(),12);
       assert.deepEqual(await snapshot(view),initial);
       await apply.click();
       await status.getByText('План импортирован.',{exact:true}).waitFor();
@@ -433,7 +433,8 @@ async function main() {
     await other.locator('#weekly-goals-input button[aria-label="Удалить цель"]').click();
     const activeIds=await other.evaluate(()=>[...Hybrid.activeExerciseIds].sort());
     const exercises = [['barbell-snatch','skill'],['trap-bar-deadlift','lower'],['bench','upper'],['trap-bar-farmer-carry','capacity'],
-      ['interval-run','anaerobic'],['run','endurance']];
+      ['interval-run','anaerobic'],['run','endurance'],
+      ['explosive-barbell-lift','skill'],[await other.evaluate(()=>Hybrid.muscleUpId),'skill']];
     for (const [id, block] of exercises) {
       await other.locator('#weekly-add').click();
       const entry = other.locator('.weekly-goal-input').last();
@@ -445,6 +446,10 @@ async function main() {
         await entry.locator('[data-goal-field=work]').fill('30');
         await entry.locator('[data-goal-field=rest]').fill('15');
       }
+      if (block === 'skill' && id !== 'barbell-snatch') {
+        assert.match(await entry.innerText(),/Успешные повторения/);
+        await entry.locator('[data-goal-field=weight]').fill(id==='explosive-barbell-lift'?'50':'0');
+      }
       if (block === 'endurance') await entry.locator('[data-goal-field=speed]').fill('10');
     }
     await confirm(other);
@@ -455,6 +460,8 @@ async function main() {
     assert.equal(next.revisions.at(-1).goals.some(goal=>goal.exerciseId==='front-squat'),false);
     assert.deepEqual(next.revisions.at(-1).goals[4].intensity,{workMs:30000,restMs:15000});
     assert.equal(next.revisions.at(-1).goals[5].mode,'treadmill');
+    assert.deepEqual(next.revisions.at(-1).goals.slice(6).map(goal=>goal.intensity),
+      [{weightKg:50,basis:'total'},{weightKg:0,basis:'added'}]);
     await screenshot(other, '04-all-blocks');
     const obsolete = await other.evaluate(async () => {
       try { await Hybrid.db.open({protocol:5}); return false; }

@@ -51,10 +51,16 @@ function renderLibrarySettings(){const root=$('#personalization');if(!root)retur
  const refill=()=>{const previous=select.value;select.replaceChildren(new Option('Выбери упражнение',''));Hybrid.activeExerciseIds.map(id=>Hybrid.exerciseProfiles[id]).filter(p=>p.name.toLocaleLowerCase('ru').includes(search.value.toLocaleLowerCase('ru'))).sort((a,b)=>a.name.localeCompare(b.name,'ru')).forEach(p=>select.add(new Option(p.name,p.id)));select.value=[...select.options].some(o=>o.value===previous)?previous:'';renderEditor()};
  function renderEditor(){editor.replaceChildren();if(!select.value)return;const p=allProfiles().find(p=>p.id===select.value),def=definition(p.id,p.name),form=document.createElement('form');form.id='profile-form';
  const status=selectControl('Видимость',[['main','Активное'],['hidden','Скрытое']],p.status==='hidden'?'hidden':'main');status.input.id='profile-status';form.append(status.wrap);
- const fixedRecording=['trap-bar-farmer-carry','trap-bar-deadlift','interval-run'].includes(p.id);
+ const recordingHint={
+  'interval-run':'Активное время и раунды по таймеру.',
+  'trap-bar-farmer-carry':'Укажи суммарный вес всех переносимых снарядов.',
+  'trap-bar-deadlift':'Укажи общий вес вместе с трэп-грифом.',
+  [Hybrid.muscleUpId]:'Успешные повторения и дополнительный вес при наличии.',
+  [Hybrid.explosiveLiftId]:'Общий вес штанги и успешные повторения.'
+ }[p.id];
  const block=selectControl('Блок',[['','Не указывать'],...sections.map(s=>[s.id,s.title])],blockId(p.sectionId)||'');block.input.disabled=true;form.append(block.wrap);
- const entry=fixedRecording?null:recordingEditor(def);
- form.append(entry?.root||el('p',p.id==='interval-run'?'Активное время и раунды по таймеру.':p.id==='trap-bar-farmer-carry'?'Укажи суммарный вес всех переносимых снарядов.':'Укажи общий вес вместе с трэп-грифом.','muted'));
+ const entry=recordingHint?null:recordingEditor(def);
+ form.append(entry?.root||el('p',recordingHint,'muted'));
  const variants=[...new Set([...variantsFor(def.id,def),def.defaultVariant].filter(v=>v&&!(def.id==='run'&&v==='Интервалы')))],variant=selectControl('Вариант',[['','Без уточнения'],...variants.map(v=>[v,v])],def.defaultVariant||'');variant.input.id='profile-variant';form.append(variant.wrap);
  const patterns=choices('Двигательные паттерны',Object.entries(Hybrid.traitLabels.patterns),p.patterns),primary=choices('Основные физические качества',Object.entries(Hybrid.traitLabels.qualities),p.primaryQualities);const advanced=el('details','','advanced-settings');advanced.append(el('summary','Классификация для статистики'),patterns,primary);form.append(advanced);
  form.append(el('p','Пустые характеристики остаются неизвестными. Изменение профиля меняет классификацию истории, но сохраняет сами результаты.','muted'));const save=el('button','Сохранить упражнение','secondary');save.type='submit';form.append(save);
@@ -1018,10 +1024,11 @@ function recordDistanceInKm(exercise,def){
  return (exercise.recording?.distanceUnit||def.distanceUnit)==='km';
 }
 function recordCaption(exercise,def,key,record){
+ if(key==='reps'&&Hybrid.powerReps(exercise.exerciseId))return 'Успешные повторы';
  if(key==='sets')return 'Подходов';
  if(key==='durationSec')return 'Время';
  if(key==='weightKg'){
-  if(exercise.exerciseId==='trap-bar-deadlift'&&exercise.recording?.weight==='total')return 'Общий вес, кг';
+  if((exercise.exerciseId==='trap-bar-deadlift'||exercise.exerciseId===Hybrid.explosiveLiftId)&&exercise.recording?.weight==='total')return 'Общий вес, кг';
   return exercise.recording?Hybrid.recording.weightLabel(exercise.recording)
    :record?'Вес, кг · '+(basisNames[record.weightBasis]||'как записано'):'Вес, кг';
  }
@@ -1064,7 +1071,7 @@ function renderRecordFields(root,exercise,r,def,onChange){
   return wrap;
  }
  shown.forEach(key=>root.append(field(key)));
- const groupedSets=exercise.exerciseId===rotationSwingId||exercise.exerciseId===Hybrid.muscleUpId||
+ const groupedSets=exercise.exerciseId===rotationSwingId||Hybrid.powerReps(exercise.exerciseId)||
   draft.sections.some(s=>['lower','upper','strength'].includes(s.id)&&s.exercises.includes(exercise));
  if(r.sets!==undefined||groupedSets&&!r.circuitRound){
   if(shown.length===2)root.classList.add('with-sets');
@@ -1406,6 +1413,10 @@ function syncVisualViewport(){
 }
 
 function validateLogRecord(exercise,record){
+ if(Hybrid.powerReps(exercise.exerciseId)&&currentBlock==='skill'){
+  if(!(Number(record.reps)>0))return 'Укажи число успешных повторений.';
+  if(exercise.exerciseId===Hybrid.explosiveLiftId&&record.weightKg==null)return 'Укажи общий вес штанги.';
+ }
  try{
   // Use the existing model rules without validating unrelated unfinished rows.
   const preview=model.empty();
@@ -1700,7 +1711,7 @@ function addExercise(id,name){
   toast('Упражнение недоступно в этом разделе каталога.');
   return;
  }
- if(pickerGroupId){const g=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!g)return;if(groupMembers(draft,g).some(m=>m.exercise.exerciseId===id)){toast('Уже в комплексе');return}}if(count(draft)>=100){toast('Максимум 100 упражнений.');return}ensureDraftOrder();const def=definition(id,name),record=makeRecord();if(def.bodyweight)record.bodyweightMode='self';const exercise={id:uid(),exerciseId:id,name,note:'',recording:Hybrid.recording.resolve(id.startsWith('trap-bar-')?{id}:def),records:[record]};if(def.defaultVariant&&!(id==='run'&&def.defaultVariant==='Интервалы'))exercise.variant=def.defaultVariant;if(pickerGroupId){const group=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!group)return;exercise.groupId=group.id;if(group.entryMode==='rounds')record.circuitRound=circuitRounds.get(group.id)||1;group.order??=groupMembers(draft,group).map(item=>item.exercise.id);group.order.push(exercise.id)}else draft.order.push('e:'+exercise.id);draft.sections.find(s=>s.id===exerciseSection(id).id).exercises.push(exercise);compactState().selected.set(exerciseSection(id).id,exercise.id);saveDraft();renderToday();if(pickerGroupId){renderPicker();$('#close-picker').textContent='Готово'}else $('#picker').close()}
+ if(pickerGroupId){const g=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!g)return;if(groupMembers(draft,g).some(m=>m.exercise.exerciseId===id)){toast('Уже в комплексе');return}}if(count(draft)>=100){toast('Максимум 100 упражнений.');return}ensureDraftOrder();const def=definition(id,name),record=makeRecord();if(def.bodyweight)record.bodyweightMode='self';const exercise={id:uid(),exerciseId:id,name,note:'',recording:Hybrid.recording.resolve(id.startsWith('trap-bar-')||Hybrid.powerReps(id)?{id}:def),records:[record]};if(def.defaultVariant&&!(id==='run'&&def.defaultVariant==='Интервалы'))exercise.variant=def.defaultVariant;if(pickerGroupId){const group=(draft.groups||[]).find(g=>g.id===pickerGroupId);if(!group)return;exercise.groupId=group.id;if(group.entryMode==='rounds')record.circuitRound=circuitRounds.get(group.id)||1;group.order??=groupMembers(draft,group).map(item=>item.exercise.id);group.order.push(exercise.id)}else draft.order.push('e:'+exercise.id);draft.sections.find(s=>s.id===exerciseSection(id).id).exercises.push(exercise);compactState().selected.set(exerciseSection(id).id,exercise.id);saveDraft();renderToday();if(pickerGroupId){renderPicker();$('#close-picker').textContent='Готово'}else $('#picker').close()}
 function showWorkoutTime(workout){
  switchView('stats');
  statsView.showWorkoutTime(workout.id);

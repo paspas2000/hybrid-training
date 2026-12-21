@@ -9,6 +9,9 @@
     volume: 'Объём, кг', distanceM: 'Дистанция, м', activeMs: 'Работа, с', rounds: 'Круги'
   };
 
+  const metricLabel = ({exerciseId, metric}) => metric === 'successfulAttempts' && Hybrid.powerReps(exerciseId)
+    ? 'Успешные повторения' : metrics[metric];
+
   function shiftDay(day, offset) {
     // ISO dates are local calendar labels. UTC arithmetic avoids DST changing the day count.
     const date = new Date(day + 'T12:00:00Z');
@@ -217,6 +220,6 @@
     return { original: summarize(start, first, history, references), current: summarize(start, latest, history, references) };
   }
 
-  Hybrid.weeklyPlan = { compare, metrics, shiftDay, weekStart, approved, freezeReferences, summarize, qualified,
+  Hybrid.weeklyPlan = { compare, metrics, metricLabel, shiftDay, weekStart, approved, freezeReferences, summarize, qualified,
     completionVolume, completedGoals, windowDays, thresholdRatio };
 })();

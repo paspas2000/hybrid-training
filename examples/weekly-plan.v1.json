@@ -14,6 +14,8 @@
     {"exerciseId":"trap-bar-deadlift","block":"lower","metric":"reps","target":20,"intensity":{"weightKg":100,"basis":"total"}},
     {"exerciseId":"pullup","block":"upper","metric":"reps","target":20},
     {"exerciseId":"row","block":"upper","metric":"reps","target":24,"intensity":{"weightKg":50,"basis":"total"}},
+    {"exerciseId":"explosive-barbell-lift","block":"skill","metric":"successfulAttempts","target":12,"intensity":{"weightKg":40,"basis":"total"}},
+    {"exerciseId":"custom:44b3a432-e485-4ea8-b599-2f78438b2a8b","block":"skill","metric":"successfulAttempts","target":6,"intensity":{"weightKg":0,"basis":"added"}},
     {"exerciseId":"run","block":"endurance","metric":"distanceM","target":3000,"mode":"treadmill","intensity":{"speedKmh":10}}
   ]
 }

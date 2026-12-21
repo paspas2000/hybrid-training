@@ -290,7 +290,7 @@
     return out;
   }
   // Explicit outcomes count attempts. Reps, when present, describe successful repetitions.
-  const olympicExercise = exercise => exercise.exerciseId !== Hybrid.muscleUpId &&
+  const olympicExercise = exercise => !Hybrid.powerReps(exercise.exerciseId) &&
     (Hybrid.attemptExerciseIds.includes(exercise.exerciseId) ||
       Hybrid.exerciseProfiles[exercise.exerciseId]?.direction === 'olympic');
   const hasReps = record => record.reps != null && record.reps !== '' && Number.isFinite(Number(record.reps));
@@ -302,7 +302,7 @@
   const validateStored = (value, completed, incomplete) => validate(value, completed, incomplete, true);
   function attemptOutcome(exercise, record) {
     const unknown = { successful: 0, failed: 0 };
-    if (record.pending || exercise.exerciseId === Hybrid.muscleUpId || hasAttemptConflict(exercise, record)) return unknown;
+    if (record.pending || Hybrid.powerReps(exercise.exerciseId) || hasAttemptConflict(exercise, record)) return unknown;
     if (record.attempts) return { successful: Number(record.attempts.successful) || 0, failed: Number(record.attempts.failed) || 0 };
     if (!olympicExercise(exercise) || !hasReps(record)) return unknown;
     return Number(record.reps) === 0 ? { successful: 0, failed: setCount(record) } : { successful: setCount(record), failed: 0 };

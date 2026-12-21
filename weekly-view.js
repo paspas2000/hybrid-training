@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const { approved, metrics, shiftDay, summarize, weekStart, completionVolume, completedGoals } = Hybrid.weeklyPlan;
+  const { approved, metricLabel, shiftDay, summarize, weekStart, completionVolume, completedGoals } = Hybrid.weeklyPlan;
   const { activeReferences, maxPlanBytes, parsePlanFile, exportPlan, exportPlans, previewPlan } = Hybrid.weeklyStorage;
   const decimal = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
   const calendar = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -97,7 +97,7 @@
           whole ? 1 : Number.EPSILON, whole ? '1' : 'any');
         target.required = true;
         row.goal.target = target;
-        fields.append(labelled(metrics[metric], target));
+        fields.append(labelled(metricLabel({exerciseId:exercise.value,metric}), target));
         if (!block) fields.append(el('p', 'Цель прежнего формата. Для нового формата добавь цель заново.', 'weekly-detail'));
         const intensity = saved.intensity ?? {};
         if (block === 'endurance') {
@@ -123,14 +123,14 @@
           fields.append(labelled('Работа, с', work), labelled('Отдых, с', rest));
         } else if (block) {
           const trapBar = exercise.value === 'trap-bar-deadlift' || exercise.value === 'trap-bar-farmer-carry';
-          const profile = Hybrid.recording.resolve(trapBar ? {id:exercise.value} : { ...entry, id: exercise.value });
+          const profile = Hybrid.recording.resolve(trapBar || Hybrid.powerReps(exercise.value) ? {id:exercise.value} : { ...entry, id: exercise.value });
           if (block !== 'capacity' && !['added', 'implement', 'total'].includes(profile.weight) && !intensity.basis) return;
           const basis = intensity.basis ?? (
             Hybrid.bodyweightIds.includes(exercise.value) || profile.weight === 'added' ? 'added' :
               profile.weight === 'implement' ? 'implement' : 'total');
           const weight = numeric('weight', intensity.weightKg);
           Object.assign(row.goal, { basis, weight });
-          fields.append(labelled(trapBar && basis === 'total' ? 'Общий вес, кг' : basis === 'implement' ? 'Вес одного снаряда, кг' :
+          fields.append(labelled((trapBar || exercise.value === Hybrid.explosiveLiftId) && basis === 'total' ? 'Общий вес, кг' : basis === 'implement' ? 'Вес одного снаряда, кг' :
             basis === 'added' ? 'Доп. вес, кг (0 — свой вес)' : 'Вес, кг', weight));
         }
       }
@@ -240,7 +240,7 @@
               number(goal.target,goal.metric) + (row?.percent == null ? '' : ' · ' + number(row.percent) + '%')));
             return text;
           };
-          line.append(el('h4',name), el('p',[metrics[goal.metric],goal.mode && modeName(goal.mode),intensityText(goal)]
+          line.append(el('h4',name), el('p',[metricLabel(goal),goal.mode && modeName(goal.mode),intensityText(goal)]
             .filter(Boolean).join(' · '),'weekly-detail'),values('Общий объём',goal));
           if (goal.intensity) line.append(values(qualification,volume));
           line.append(progressBar(name + ' · ' + (goal.intensity ? qualification : 'Общий объём'),volume),
@@ -282,7 +282,7 @@
         const line = el('article', '', 'weekly-goal');
         const intensity = intensityText(goal);
         line.append(el('h3', lookup.get(goal.exerciseId)?.name ?? goal.exerciseId),
-          el('p', [metrics[goal.metric], goal.mode && modeName(goal.mode), intensity].filter(Boolean).join(' · '), 'weekly-detail'),
+          el('p', [metricLabel(goal), goal.mode && modeName(goal.mode), intensity].filter(Boolean).join(' · '), 'weekly-detail'),
           tiles(goal, goal.metric, true));
         if (goal.onTarget) {
           const label = goal.block === 'anaerobic' ? 'Объём по целевому протоколу' : 'Объём на цели и выше';
@@ -446,7 +446,7 @@
       for (const goal of result.goals) {
         const def = lookup.get(goal.exerciseId);
         if (goal.block ? goal.block !== block : !goal.blocks.includes(block) && def?.sectionId !== block) continue;
-        const text = (def?.name ?? goal.exerciseId) + ' · ' + metrics[goal.metric].toLocaleLowerCase('ru') +
+        const text = (def?.name ?? goal.exerciseId) + ' · ' + metricLabel(goal).toLocaleLowerCase('ru') +
           (goal.exerciseId === 'interval-run' && goal.onTarget
             ? ' · ' + intensityText(goal) + ' · по протоколу ' + counts(goal.onTarget, goal.metric)
             : ' · ' + counts(goal, goal.metric));
@@ -487,7 +487,7 @@
         const goals=el('ul');
         for (const goal of plan.goals) {
           const name=Hybrid.exerciseProfiles[goal.exerciseId]?.name ?? goal.exerciseId;
-          goals.append(el('li',[blockName(goal.block),name,metrics[goal.metric]+' '+number(goal.target,goal.metric),
+          goals.append(el('li',[blockName(goal.block),name,metricLabel(goal)+' '+number(goal.target,goal.metric),
             goal.mode && modeName(goal.mode),intensityText(goal)].filter(Boolean).join(' · ')));
         }
         preview.append(goals);

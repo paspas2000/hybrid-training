@@ -184,6 +184,13 @@ const power = workout(start,'power',section('skill',row('barbell-snatch',[record
 assert.equal(resultFor(lift,[power]).failedAttempts,1);
 assert.equal(resultFor(lift,[power]).fact,1);
 assert.equal(resultFor(muscle,[power]).onTarget.fact,3);
+const explosive = typed('skill',Hybrid.explosiveLiftId,6,{weightKg:50,basis:'total'});
+const groupedPower = workout(start,'grouped',section('skill',
+  row(Hybrid.explosiveLiftId,[{weightKg:50,weightBasis:'total',reps:3,sets:2}]),
+  row(Hybrid.muscleUpId,[{bodyweightMode:'weighted',addedWeightKg:5,reps:2,sets:3}])));
+assert.equal(resultFor(explosive,[groupedPower]).onTarget.fact,6);
+assert.equal(resultFor(explosive,[groupedPower]).failedAttempts,null);
+assert.equal(resultFor(muscle,[groupedPower]).intensityVolumes.above,6);
 const carry = typed('capacity','farmer',100,{weightKg:24,basis:'implement'});
 assert.equal(resultFor(carry,[workout(start,'carry',section('capacity',
   row('farmer',[{id:'carry',weightKg:24,distanceM:20,sets:3}],recording.defaults.farmer)))]).onTarget.fact,60);

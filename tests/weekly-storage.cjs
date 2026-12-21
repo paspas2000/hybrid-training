@@ -102,7 +102,11 @@ vm.runInContext(
   "const exchangeRevision = exchangeState.plans[0].revisions[0];", context);
 const exchange = expression => vm.runInContext(expression, context);
 assert.deepEqual(Array.from(exchange('exchanged.goals.map(goal=>goal.block)')),
-  ['skill','lower','upper','capacity','anaerobic','skill','lower','upper','upper','endurance']);
+  ['skill','lower','upper','capacity','anaerobic','skill','lower','upper','upper','skill','skill','endurance']);
+for(const index of [9,10]) {
+  assert.throws(()=>exchange(`weeklyStorage.parsePlanFile(JSON.stringify({...exchanged,goals:[
+    {...exchanged.goals[${index}],intensity:{weightKg:5,basis:'implement'}}]}))`),/общий вес/);
+}
 assert.equal(exchange('JSON.stringify(weeklyStorage.exportPlan(exchanged.weekStart,exchangeRevision))'),
   exchange('JSON.stringify(exchanged)'));
 assert.equal(exchange('weeklyStorage.importPlan(exchangeState,{...exchanged,goals:exchanged.goals.slice().reverse()},exchangeRevision.id,[],\'2026-12-04\',uid,at)'),null);

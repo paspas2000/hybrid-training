@@ -2,10 +2,10 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const c={window:{},crypto};vm.createContext(c);for(const file of ['data.js','timing.js','model.js','simple-stats.js']){vm.runInContext(fs.readFileSync(file,'utf8'),c);if(file==='data.js')c.Hybrid=c.window.Hybrid}
 const h=c.Hybrid,m=h.model,t=h.timing;
 assert.deepEqual(Array.from(h.sections,section=>section.id),['skill','lower','upper','capacity','anaerobic','endurance']);
-assert.equal(h.activeExerciseIds.length,10);
-assert.deepEqual(Array.from(h.catalogGroups,g=>g.exerciseIds.length),[2,2,3,1,1,1]);
+assert.equal(h.activeExerciseIds.length,12);
+assert.deepEqual(Array.from(h.catalogGroups,g=>g.exerciseIds.length),[4,2,3,1,1,1]);
 assert(h.catalogGroups.every(g=>!('additional' in g)));
-assert.equal(h.catalogGroupsForExercise(h.muscleUpId).length,0);
+assert.equal(h.catalogGroupsForExercise(h.muscleUpId)[0].sectionId,'skill');
 assert.equal(h.blockForExercise(h.muscleUpId),'upper');
 assert.deepEqual(Array.from(h.recording.fields(h.recording.defaults[h.muscleUpId])),['reps','addedWeightKg']);
 assert.equal(h.blockForExercise('trap-bar-deadlift'),'lower');
